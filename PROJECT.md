@@ -87,3 +87,9 @@ mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多�
 - **通知行**:`com.android.systemui.statusbar.notification.row.ActivatableNotificationView` → `ExpandableOutlineView` → `ExpandableView` 继承链;`NotificationStackScrollLayout` 栈滚动布局;`StatusBarNotificationViewBinderModule`(viewbinder 注入)。
 - **通知图标**:`StatusBarNotificationIconViewStore` / `NotificationIconContainerStatusBarViewBinder` 一族 viewbinder(注入式,非继承)hook 需要拦 binder 而不是 onDraw;但 `StatusBarIconView`(已用于 v6 WiFi 目标)就是通知图标本体 → **Phase2 通知图标 iOS 化可复用 v6 的 StatusBarIconView hook**。
 - 结论:通知面板/通知卡片圆角/通知图标可以传统 View 层改造;**iOS 通知弹窗样式化**(圆角卡片+胶囊标题)目标 = ActivatableNotificationView(卡片容器,可 hook onDraw 改圆角/背景)。
+
+## 设备离线期间已就绪清单(2026-12-15,等待真机)
+- 仓库 14 提交,工作区干净;APK 19,490B 已构建(含幂等按键 tag + hook 错误计数)。
+- 部署命令:`bash scripts/deploy-verify.sh`(等设备→install -r→ksud soft-reboot→等注入→查 6 铁证→截图)。
+- 推送:见 scripts/push-to-github.sh(本机 github.com 直连不通,需代理或用户网络)。
+- Phase2 前置侦察已入档:QS 是 Compose(vivo 亮度条 VivoBrightnessSliderView 是传统 View);锁屏是 Compose blueprint(TopAreaSection 可复用 Phase1);通知面板/卡片/图标是传统 View 可 hook。
