@@ -28,6 +28,9 @@ public class MainHook implements IXposedHookLoadPackage {
     // 每个 hook 首次触发的日志标记
     private static volatile boolean logBatt = false, logSig = false, logWifi = false;
 
+    // 幂等标记:用按键 tag(不占默认 tag 槽位,避免与 SystemUI 既有 tag 冲突)
+    private static final int TAG_KEY_IOS = 0x1F00A000;
+
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!PKG_SYSTEMUI.equals(lpparam.packageName)) return;
@@ -167,7 +170,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
     /** 时钟 iOS 化 + 隐藏通知图标区(保持 v3 已验证行为) */
     private void applyIosStatusBar(View phoneSB) {
-        if (phoneSB.getTag() != null) return; // 幂等
+        if (phoneSB.getTag(TAG_KEY_IOS) != null) return; // 幂等
         int vc = 0;
         try {
             android.content.Context ctx = phoneSB.getContext();
@@ -184,7 +187,7 @@ public class MainHook implements IXposedHookLoadPackage {
             int idNotif = ctx.getResources().getIdentifier("notification_icon_area", "id", PKG_SYSTEMUI);
             View notif = phoneSB.findViewById(idNotif);
             if (notif != null) { notif.setVisibility(View.GONE); vc++; }
-            phoneSB.setTag("ios-applied");
+            phoneSB.setTag(TAG_KEY_IOS, "applied");
             log(HK + "applyIosStatusBar ok, changes=" + vc);
         } catch (Throwable t) {
             log(HK + "applyIosStatusBar failed: " + t);
