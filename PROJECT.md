@@ -1,35 +1,59 @@
 # iQOO iOS 主题模块 — PROJECT
 
-**目标**:在 iQOO Z9 Turbo 长续航版(PD2352M, OriginOS 4 / Android 16)上,通过 LSPosed 模块把系统 UI 改造成 iOS 27 / iPhone 17 视觉风格。
+**目标**:在 iQOO Z9 Turbo 长续航版(PD2352M, OriginOS 6 / Android 16)上,通过 LSPosed 模块把系统 UI 改造成 iOS 27 / iPhone 17 视觉风格。
 
-**当前阶段**:Phase 0 设备侦察(设备信息已到手,待连机拉包)
+**当前阶段**:Phase 1 v5「原位改绘」已实现,待真机验证右侧信号/电池 iOS 外观
 
 ## 设备与 Root 状态(已确认,2026-12-15)
-- 设备:iQOO Z9 Turbo 长续航版,型号 PD2352M
-- 系统指纹:`vivo/PD2352M/PD2352:16/BP2A.250605.031.A3/...:user/release-keys` → **Android 16 (API 36)**,不是之前估的 Android 14!⚠️ 编译与 hook 目标全部按 API 36 走
-- Root:**SukiSU Nova v3.0.0-r1 (LKM 内核 root)**,钩子类型 Tracepoint SyscallRedirect
-- **Zygisk Next 1.5.3 已启用** → LSPosed (Zygisk) 可装,链路可行
-- SELinux:强制执行;Seccomp:过滤模式
+- 设备:iQOO Z9 Turbo 长续航版,型号 PD2352M, adb 型号 V2352GA
+- 系统指纹:`vivo/PD2352M/PD2352:16/BP2A.250605.031.A3/...:user/release-keys` → **Android 16 (API 36)** ⚠️ 编译与 hook 目标全部按 API 36 走
+- Root:**SukiSU Nova 越狱模式 (LKM 内核 root)**,钩子 Tracepoint SyscallRedirect,临时 root(不动分区)
+- **Zygisk Next 1.5.3 已启用** → **LSPosed (Zygisk) 已激活**:lspd 进程运行,模块注入 SystemUI 已验证(logcat `IQOO-iOS` 标签)
+- SELinux Enforcing;多用户:0 机主 / 666 XSpace / 999 应用分身
 
 ## 开发环境(本机已确认)
-- JAVA_HOME = `C:\rea-tools\jdk21`(JDK 21, 注意 PATH 里先出现的是 JDK17,gradle 用 JAVA_HOME)
+- JAVA_HOME = `C:\rea-tools\jdk21`(JDK 21;PATH 里先出现 JDK17,gradle 用 JAVA_HOME)
 - Android SDK = `D:/_sdk/android-sdk`(platforms: 33~37;build-tools: 34~37)
-- compileSdk/targetSdk 用 **36**;minSdk 26
-- Gradle 9.7.1(`D:/_sdk/gradle-9.7.1/bin/gradle`)
-- adb 在 `D:/_sdk/android-sdk/platform-tools/adb`
+- compileSdk/targetSdk 用 **36**;minSdk 26;AGP 8.13.0
+- Gradle 用 **8.14.2**(`/d/_sdk/gradle-8.14.2/bin/gradle`)——9.7.1 与 AGP 8.x 不兼容("InternalProblems removed in Gradle 9.6")
+- adb 在 `D:/_sdk/android-sdk/platform-tools/adb`;Xposed API 82 jar 在 `app/libs/xposed-api-82.jar`(compileOnly)
 - 无 Android Studio;纯命令行 gradle 构建
 
-## 技术路线
-主方案:LSPosed 挂 `com.android.systemui`(vivo SystemUI),状态栏用自绘 overlay View 覆盖,字体走 RRO/资源替换。退路:Shizuku+无障碍 overlay / 三方启动器+图标包。
+## 技术路线(已按用户反馈多轮修正)
+**用户核心诉求:「主题思路」—— 状态/位置/动画全用原生,只换图标外观。**
+- ❌ v2 自绘假右侧组(v2)、隐藏原生 + 覆盖层(v4)均被否决——"图标乱飞/假状态"
+- ✅ **v5「原位改绘」**:不隐藏原生控件、不加覆盖层;hook 原生图标控件(BatteryMeterView / VivoMobileSignal)的 `onDraw`,before 把画布平移出可视区(super 后原生 drawable 不再出现在原处),after 反射读控件自身真值字段(电池 mLevel/mPluggedIn,信号 mDisplayLevel),在原位置、原尺寸画 iOS 样式(BatteryMeterView 的 hook 覆盖 vivo 子类 VivoBatteryMeterView)
+- 灵动岛:用 vivo 原生原子岛机制(用户 m00694:岛让系统原生原子岛常驻,后续再调大小/交互)——`vivo_trans_island_mode=1` 已开,StatusIslandPolicy 等类已逆向
+- 时钟:v3 已验证 `sans-serif-medium BOLD 17sp + setEms(5)`,用户满意
+
+## 从零构建
+```bash
+cd /d/a/iqoo-ios-theme
+export JAVA_HOME="C:\\rea-tools\\jdk21"
+export ANDROID_HOME="D:\\_sdk\\android-sdk"
+/d/_sdk/gradle-8.14.2/bin/gradle assembleDebug --no-daemon -q
+# 产物:app/build/outputs/apk/debug/app-debug.apk
+```
+
+## 部署到真机(重要!)
+```bash
+# 1. 安装
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+# 2. ⚠️ 框架级重启 —— 只准用 ksud soft-reboot(或手机 SukiSU Nova 的软重启按钮),禁 adb reboot / pkill!
+adb shell "su -c '/data/adb/ksu/bin/ksud soft-reboot'"
+# 3. 看日志(modules log 比 logcat 可靠)
+adb shell "ls -t /data/adb/lspd/log/ | head -1"   # 最新的 modules_*.log
+```
 
 ## 交付节奏
-- Phase 0:连机拉 SystemUI apk 反编译摸底 + 验证 LSPosed 链路
-- Phase 1(首版):状态栏 iOS 图标 + 灵动岛胶囊雏形 + 字体 → 交付可装 APK
-- Phase 2:通知卡片样式 + 灵动岛展开动效
-- Phase 3:控制中心 + 锁屏
-- Phase 4:桌面图标包 + 手势/细节打磨
+- ✅ Phase 0:设备侦察 + LSPosed 链路验证(17:07 里程碑)
+- 🔧 Phase 1(当前):状态栏 iOS 图标(时钟✅/岛=原生原子岛/信号电池=v5 原位改绘待验证)→ 交付可装 APK
+- ⏳ Phase 2:控制中心 / 通知 / 锁屏
+- ⏳ Phase 3:桌面 / 多任务 / 手势
+- 📌 未做:git 推送到 https://github.com/xiaomanxing91/better-z9turbo(等版本验证通过,需用户提供 push 凭据)
 
 ## 关键风险
-1. OriginOS 深度定制,SystemUI 类名非 AOSP → 必须先逆向摸底
+1. OriginOS 深度定制,SystemUI 类名非 AOSP → 已逆向出关键类(StatusIslandPolicy / VivoBatteryMeterView / VivoMobileSignal / ModernStatusBar*View)
 2. 灵动岛是挖孔遮挡模拟,非真实硬件岛
-3. 状态栏钩子在 Android 16 上可能被 vivo 加签名/完整性校验
+3. 状态栏在 Android 16 上可能有 vivo 签名/完整性校验(目前未触发)
+4. 临时 root:一切框架级重启只能用 `ksud soft-reboot`,禁 reboot/pkill 全家桶
