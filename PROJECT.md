@@ -81,3 +81,9 @@ mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多�
 - **vivo 亮度条是传统 View**:`com.vivo.systemui.qs.brightness.VivoBrightnessSliderView`(继承链到 View)→ 可 hook onDraw 做 iOS 风格亮度滑杆,是 Phase2 的落地抓手之一。
 - **锁屏**:`com/android/systemui/keyguard/ui/composable/`(LockscreenScene / DefaultBlueprint / DefaultClockSection / StatusBarSection / TopAreaSection)+ `keyguard/ui/view/layout/sections/KeyguardSectionsModule` —— 也是 **Compose blueprint 架构**,锁屏时钟/布局改造同走 Compose 侧;但 `TopAreaSection`(锁屏顶部状态栏区)含 View 兼容层,锁屏状态栏可复用 Phase1 的 hook 思路。
 - 推论:Phase2 控制中心与锁屏,应优先做「能 hook 到的 View 层」(亮度条、磁贴 QSTileViewImpl、锁屏状态栏 TopAreaSection),全 Compose 区域的 iOS 换肤放到最后攻坚(需研究 vivo 是不是有自绘的控制中心替代路径)。
+
+### Phase 2 通知面板(仍是传统 View,可 hook)
+- **通知面板本体**:`com.android.systemui.shade.NotificationPanelView` / `NotificationPanelViewController` / `NotificationShadeWindowView`(Android 16 仍保留传统 View 实现,未完全 Compose 化)。
+- **通知行**:`com.android.systemui.statusbar.notification.row.ActivatableNotificationView` → `ExpandableOutlineView` → `ExpandableView` 继承链;`NotificationStackScrollLayout` 栈滚动布局;`StatusBarNotificationViewBinderModule`(viewbinder 注入)。
+- **通知图标**:`StatusBarNotificationIconViewStore` / `NotificationIconContainerStatusBarViewBinder` 一族 viewbinder(注入式,非继承)hook 需要拦 binder 而不是 onDraw;但 `StatusBarIconView`(已用于 v6 WiFi 目标)就是通知图标本体 → **Phase2 通知图标 iOS 化可复用 v6 的 StatusBarIconView hook**。
+- 结论:通知面板/通知卡片圆角/通知图标可以传统 View 层改造;**iOS 通知弹窗样式化**(圆角卡片+胶囊标题)目标 = ActivatableNotificationView(卡片容器,可 hook onDraw 改圆角/背景)。
