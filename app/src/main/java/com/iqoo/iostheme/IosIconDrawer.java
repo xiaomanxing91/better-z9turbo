@@ -55,13 +55,18 @@ public class IosIconDrawer {
                 if (t.signalLevel < 0) t.signalLevel = readIntField(v, "mTargetLevel", -1);
                 if (t.signalLevel < 0) t.signalLevel = signalLevel;
                 t.signalLevel = Math.max(0, Math.min(4, t.signalLevel));
-            } else if (cn.contains("VivoBatteryMeterView") || cn.contains("BatteryMeterView")) {
+            } else if (cn.contains("BatteryIconView")) {
+                // vivo 三个电池样式子类(VivoCir/Hor/VerBatteryIconView):
+                // 真值在 VivoBatteryIconBaseView 上 —— mBatteryLevel/mPluggedIn/mCharging
                 t.kind = "battery";
-                t.batteryLevel = readIntField(v, "mLevel", -1);
-                t.pluggedIn = readBoolField(v, "mPluggedIn", false);
+                t.batteryLevel = readIntField(v, "mBatteryLevel", -1);
+                if (t.batteryLevel < 0) t.batteryLevel = readIntField(v, "mLevel", -1);
+                t.pluggedIn = readBoolField(v, "mPluggedIn", false)
+                        || readBoolField(v, "mCharging", false)
+                        || readBoolField(v, "mCharged", false);
                 if (t.batteryLevel < 0) t.batteryLevel = 50;
                 t.batteryLevel = Math.max(0, Math.min(100, t.batteryLevel));
-            } else if (cn.contains("Wifi") || cn.contains("wifi")) {
+            } else if (cn.contains("BatteryMeterView")) {
                 t.kind = "wifi";
                 // WiFi 图标可见 = 连接中;islandState!=0 表示跟灵动岛联动(被顶到岛外/隐藏)
                 int islandState = readIntField(v, "islandState", 0);

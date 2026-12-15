@@ -52,8 +52,11 @@ public class MainHook implements IXposedHookLoadPackage {
             log(HK + "no PhoneStatusBarView: " + t);
         }
 
-        // 电池:钩 BatteryMeterView.onDraw(含 vivo 子类),原位画 iOS 胶囊
-        hookInPlace(lpparam.classLoader, "com.android.systemui.battery.BatteryMeterView", "BatteryMeterView");
+        // 电池:真正画电池的是三个 vivo 电池样式子类(各自重写 onDraw,按 status_bar_battery_style 选一个生效):
+        // VivoCirBatteryIconView / VivoHorBatteryIconView / VivoVerBatteryIconView → 原位画 iOS 胶囊
+        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoCirBatteryIconView", "BatteryIconView");
+        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoHorBatteryIconView", "BatteryIconView");
+        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoVerBatteryIconView", "BatteryIconView");
 
         // 信号:钩 AnimatedImageView.onDraw(接收者限定 VivoMobileSignal),原位画 iOS 4 条
         hookInPlace(lpparam.classLoader, "com.android.systemui.statusbar.AnimatedImageView", "VivoMobileSignal");
@@ -158,7 +161,7 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private void markFired(String hint) {
-        if ("BatteryMeterView".equals(hint) && !logBatt) { logBatt = true; log(HK + "battery onDraw redraw fired"); }
+        if ("BatteryIconView".equals(hint) && !logBatt) { logBatt = true; log(HK + "battery onDraw redraw fired"); }
         if ("VivoMobileSignal".equals(hint) && !logSig) { logSig = true; log(HK + "signal onDraw redraw fired"); }
     }
 
