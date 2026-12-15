@@ -28,6 +28,9 @@ public class MainHook implements IXposedHookLoadPackage {
     // 每个 hook 首次触发的日志标记
     private static volatile boolean logBatt = false, logSig = false, logWifi = false;
 
+    // hook 注册失败计数:让 "all hooks registered" 只在整个注册零失败时输出
+    private static volatile int hookErrors = 0;
+
     // 幂等标记:用按键 tag(不占默认 tag 槽位,避免与 SystemUI 既有 tag 冲突)
     private static final int TAG_KEY_IOS = 0x1F00A000;
 
@@ -52,6 +55,7 @@ public class MainHook implements IXposedHookLoadPackage {
             });
             log(HK + "hooked PhoneStatusBarView.onFinishInflate");
         } catch (Throwable t) {
+            hookErrors++;
             log(HK + "no PhoneStatusBarView: " + t);
         }
 
@@ -82,6 +86,7 @@ public class MainHook implements IXposedHookLoadPackage {
             });
             log(HK + "hooked VivoMobileSignal.setLevel → truth bridge");
         } catch (Throwable t) {
+            hookErrors++;
             log(HK + "no VivoMobileSignal: " + t);
         }
 
@@ -105,10 +110,11 @@ public class MainHook implements IXposedHookLoadPackage {
             });
             log(HK + "hooked ModernStatusBarWifiView state");
         } catch (Throwable t) {
+            hookErrors++;
             log(HK + "no ModernStatusBarWifiView: " + t);
         }
 
-        log(HK + "all hooks registered");
+        log(HK + "all hooks registered" + (hookErrors > 0 ? " (errors=" + hookErrors + ")" : ""));
     }
 
     /**
@@ -159,6 +165,7 @@ public class MainHook implements IXposedHookLoadPackage {
             });
             log(HK + "hookInPlace enabled: " + className);
         } catch (Throwable t) {
+            hookErrors++;
             log(HK + "hookInPlace fail " + className + ": " + t);
         }
     }
