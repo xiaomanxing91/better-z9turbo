@@ -29,7 +29,14 @@
 ### v5 hook 目标(逆向核实,非猜测)
 - **电池**:真画电池的是 **vivo 三个电池样式子类**(按 `status_bar_battery_style` 选一,各自重写 onDraw):`com.vivo.systemui.battery.VivoCirBatteryIconView` / `VivoHorBatteryIconView` / `VivoVerBatteryIconView`(classes4.dump.txt @270147/270721/271864,onDraw @270360/271276/272085,super 是空实现的 `View.onDraw`)。⚠️ `BatteryMeterView` 只是**容器**,`VivoBatteryMeterView` 不重写 onDraw——hook 容器无效(3bee900 修复)。真值字段在 `VivoBatteryIconBaseView`:`mBatteryLevel`(I)/`mPluggedIn`(Z)/`mCharging`(Z)/`mCharged`(Z)/`mIsPowerSave`(Z)。
 - **信号**:`com.vivo.systemui.statusbar.network.VivoMobileSignal`(classes2.dump.txt @608808,superclass `AnimatedImageView`,**不重写 onDraw**→ hook `AnimatedImageView.onDraw`+接收者过滤生效)。真值经 `setLevel(I)` 灌入(旧管线直接调;新管线 `MobileIconBinder` 也最终调它,含 5 个 ImageView 兄弟槽位放 2G/3G/4G/5G 文字等)。
-- **WiFi**:`ModernStatusBarWifiView` 是容器,子图标的 onDraw 需下一轮定位;本轮只 `setVisibleState/islandState` 追踪状态,原生 WiFi 图标按真值显示。
+- **WiFi**:`ModernStatusBarWifiView` 是**容器 FrameLayout**(extends `ModernStatusBarView` extends `BaseStatusBarFrameLayout`,不直接画图标);图标是 binder 里 check-cast 出的**多个子 ImageView**(5a149e 等,主图标/热点/活动箭头),`ModernWifiIconState.icon` 存资源 id。→ v6 改绘方案:hook `ModernStatusBarWifiView.onDraw` 平移画布 + 遍历子 ImageView 判断可见性,或 hook 子 ImageView 的 onDraw 过滤父链。本轮(v5)只 setVisibleState/islandState 追踪状态,原生 WiFi 图标按真值显示。
+
+### 原生岛常驻机制(StatusIslandPolicy, classes4.dump.txt @343482)
+- 关键方法(已提取,50 个中筛选):`onStateChanged(II)V`(岛的开关总入口,改 mIslandState)、`animateShowStatusBar(ZII)V`(岛隐藏→状态栏回来)、`animateHideStatusBar(ZZZII)V`(状态栏收缩让位)、`onIslandWidthChangedListener(FFLjava/lang/String;)V`、`onBatteryLevelChanged(IZZZIIIIIIZ)V`、`updateBatteryLabel(Z)V`、`getBatteryWidth()F`、`resetEndSideContentWhenPullSplitQsStatusBar()V`。
+- 标志位字段(全部 PUBLIC):`mStatusIslandEnabled`(Z #26)/`mTransIslandShow`(Z #27)/`mStatusBarHideForIsland`(Z #29,注意字段索引 #26/27/29,非连续)。
+- 构造:<init>(Context, Handler);注册 `VivoStatusBarIsLandInjector.addAtomIslandCallback` + CommandQueue.addCallback + CallbackController.addCallback;mResetVisRunnable/mHideStatusBarRunnable 各挂 handler。
+- 岛渲染本体 `LowPowerIsland`(Context ctor)注入。
+- 常驻思路(Phase2):hook `onStateChanged` 强制 show 状态 + hook `animateShowStatusBar` 保持隐藏(或动画透明化处理),让原子岛在无活动通知时也常驻显示。
 
 ## 从零构建
 ```bash
