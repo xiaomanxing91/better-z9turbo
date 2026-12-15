@@ -22,9 +22,14 @@
 ## 技术路线(已按用户反馈多轮修正)
 **用户核心诉求:「主题思路」—— 状态/位置/动画全用原生,只换图标外观。**
 - ❌ v2 自绘假右侧组(v2)、隐藏原生 + 覆盖层(v4)均被否决——"图标乱飞/假状态"
-- ✅ **v5「原位改绘」**:不隐藏原生控件、不加覆盖层;hook 原生图标控件(BatteryMeterView / VivoMobileSignal)的 `onDraw`,before 把画布平移出可视区(super 后原生 drawable 不再出现在原处),after 反射读控件自身真值字段(电池 mLevel/mPluggedIn,信号 mDisplayLevel),在原位置、原尺寸画 iOS 样式(BatteryMeterView 的 hook 覆盖 vivo 子类 VivoBatteryMeterView)
+- ✅ **v5「原位改绘」**:不隐藏原生控件、不加覆盖层;hook 原生图标控件的 `onDraw`,before 把画布平移出可视区(super 后原生 drawable 不再出现在原处),after 反射读控件自身真值字段,在原位置、原尺寸画 iOS 样式。
 - 灵动岛:用 vivo 原生原子岛机制(用户 m00694:岛让系统原生原子岛常驻,后续再调大小/交互)——`vivo_trans_island_mode=1` 已开,StatusIslandPolicy 等类已逆向
 - 时钟:v3 已验证 `sans-serif-medium BOLD 17sp + setEms(5)`,用户满意
+
+### v5 hook 目标(逆向核实,非猜测)
+- **电池**:真画电池的是 **vivo 三个电池样式子类**(按 `status_bar_battery_style` 选一,各自重写 onDraw):`com.vivo.systemui.battery.VivoCirBatteryIconView` / `VivoHorBatteryIconView` / `VivoVerBatteryIconView`(classes4.dump.txt @270147/270721/271864,onDraw @270360/271276/272085,super 是空实现的 `View.onDraw`)。⚠️ `BatteryMeterView` 只是**容器**,`VivoBatteryMeterView` 不重写 onDraw——hook 容器无效(3bee900 修复)。真值字段在 `VivoBatteryIconBaseView`:`mBatteryLevel`(I)/`mPluggedIn`(Z)/`mCharging`(Z)/`mCharged`(Z)/`mIsPowerSave`(Z)。
+- **信号**:`com.vivo.systemui.statusbar.network.VivoMobileSignal`(classes2.dump.txt @608808,superclass `AnimatedImageView`,**不重写 onDraw**→ hook `AnimatedImageView.onDraw`+接收者过滤生效)。真值经 `setLevel(I)` 灌入(旧管线直接调;新管线 `MobileIconBinder` 也最终调它,含 5 个 ImageView 兄弟槽位放 2G/3G/4G/5G 文字等)。
+- **WiFi**:`ModernStatusBarWifiView` 是容器,子图标的 onDraw 需下一轮定位;本轮只 `setVisibleState/islandState` 追踪状态,原生 WiFi 图标按真值显示。
 
 ## 从零构建
 ```bash
