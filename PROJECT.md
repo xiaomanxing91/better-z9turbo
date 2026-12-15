@@ -93,3 +93,12 @@ mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多�
 - 部署命令:`bash scripts/deploy-verify.sh`(等设备→install -r→ksud soft-reboot→等注入→查 6 铁证→截图)。
 - 推送:见 scripts/push-to-github.sh(本机 github.com 直连不通,需代理或用户网络)。
 - Phase2 前置侦察已入档:QS 是 Compose(vivo 亮度条 VivoBrightnessSliderView 是传统 View);锁屏是 Compose blueprint(TopAreaSection 可复用 Phase1);通知面板/卡片/图标是传统 View 可 hook。
+
+## Phase2 岛控制面:com.vivo.island 服务(2026-12-15 反汇编,SystemUIPlugin)
+SystemUIPlugin.apk(=com.vivo.systemuiplugin)自带完整岛 Binder 服务 com.vivo.island(package,3 dex,19,116 类):
+- IslandServiceIf(AIDL,classes3.dump.txt @342006):addCallback(IslandServiceListener)/removeCallback/getService
+- IslandService$mManagerBinder$1(classes.dump.txt @1299745)操作:clickNotificationWithDelayUpdate/handleSlideDragOut/hideIslandForScreenSharingPrivate/notifyArrived/notifyBackPressed/notifyHeadsUpTouchRegion/notifyLauncherStatus/syncGroupIslandWindow/toggleRecentApps
+- **DynamicCapsuleStateController**(classes.dump.txt @1305617,com.vivo.island.state)「动态胶囊」状态控制器,核心字段 mSubBounds/mSubCapsule/mSubSpring/mWLeftTransition/mWRightTransition;方法:getMainBounds/getMainCapsule/getSubBounds/getSubCapsule/setMaxContainerWidth/setCenterLocation/updateCapsuleBounds/updateExpandRadius/updateOffsetY/handleMainCapsuleSwipe/handleSubCapsuleSwipe/handleExpandedSwipe/setAlignToLeft/getFinalMainBounds/beginFrameDetect/notifyUIChanged/vibrate → iOS 胶囊形态调整的官方把手
+- IslandTouchableRegionManager / SuperXNotificationDataController(通知数据)同包
+- IslandServiceIf/IslandServiceManager 定义只在 SystemUIPlugin classes3.dump.txt(classes.dump.txt 与 SystemUI 内只有引用)
+→ Phase2「原生岛常驻+胶囊尺寸」优先走这套服务/hook DynamicCapsuleStateController,再降级到 StatusIslandPolicy 状态机(见上节)。
