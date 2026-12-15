@@ -69,3 +69,8 @@ adb shell "ls -t /data/adb/lspd/log/ | head -1"   # 最新的 modules_*.log
 2. 灵动岛是挖孔遮挡模拟,非真实硬件岛
 3. 状态栏在 Android 16 上可能有 vivo 签名/完整性校验(目前未触发)
 4. 临时 root:一切框架级重启只能用 `ksud soft-reboot`,禁 reboot/pkill 全家桶
+### 原生岛常驻:候选 hook 点(按最小干预排序,待真机选型)
+1. **A 广播注入(最轻)**:hook `VivoStatusBarIsLandInjector.onStateChanged(II)` after——newState 将被置 0 时改 2,状态永远停留"岛显示态"。风险:状态栏压缩逻辑(mStatusBarHideForIsland)可能挤右图标,需配 B。
+2. **B 空操作动画**:hook `StatusIslandPolicy.animateHideStatusBar(ZZZII)`/`animateShowStatusBar(ZII)` after 直接返回——状态栏永不隐藏/显示,岛常驻。
+3. **C 布尔强制**:反射恒置 `mStatusIslandEnabled=true` + hook onStateChanged 防归零。
+mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多语义)、4=分屏 QS 态。验证口径:无通知时深色胶囊常驻屏幕顶部中央;有通知自然展开/收缩不吃电池;锁屏岛消失、解锁回常驻。
