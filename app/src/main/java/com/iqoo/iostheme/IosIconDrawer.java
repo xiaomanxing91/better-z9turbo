@@ -67,11 +67,16 @@ public class IosIconDrawer {
                 if (t.batteryLevel < 0) t.batteryLevel = 50;
                 t.batteryLevel = Math.max(0, Math.min(100, t.batteryLevel));
             } else if (cn.contains("BatteryMeterView")) {
-                t.kind = "wifi";
-                // WiFi 图标可见 = 连接中;islandState!=0 表示跟灵动岛联动(被顶到岛外/隐藏)
-                int islandState = readIntField(v, "islandState", 0);
-                boolean visible = v.getVisibility() == View.VISIBLE && v.getWidth() > 0;
-                t.wifiConnected = visible && islandState == 0;
+                // 容器类回退分支(BatteryMeterView 自身也有 mLevel/mPluggedIn):
+                // 现在不主动 hook 它,保留以兼容未来目标变化
+                t.kind = "battery";
+                t.batteryLevel = readIntField(v, "mLevel", -1);
+                if (t.batteryLevel < 0) t.batteryLevel = readIntField(v, "mBatteryLevel", -1);
+                t.pluggedIn = readBoolField(v, "mPluggedIn", false)
+                        || readBoolField(v, "mCharging", false)
+                        || readBoolField(v, "mCharged", false);
+                if (t.batteryLevel < 0) t.batteryLevel = 50;
+                t.batteryLevel = Math.max(0, Math.min(100, t.batteryLevel));
             } else {
                 t.kind = "unknown";
             }
