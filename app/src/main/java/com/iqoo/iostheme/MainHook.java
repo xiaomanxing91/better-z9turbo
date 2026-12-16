@@ -90,6 +90,11 @@ public final class MainHook implements IXposedHookLoadPackage {
                 ClassLoader loader = clock.getClass().getClassLoader();
                 if (loader != null && loader != panelLoader) {
                     panelLoader = loader;
+                    hook(loader, ControlCenter.ICON_VIEW, "setIcon", ImageView.class, ControlCenter.STATE,
+                            boolean.class, after(icon -> ControlCenter.cacheTileIcon((View) icon.thisObject,
+                                    (ImageView) icon.args[0], icon.args[1])));
+                    hook(loader, ControlCenter.HEADER, "onFinishInflate",
+                            after(header -> ControlCenter.bindHeader((View) header.thisObject)));
                     hook(loader, ControlCenter.LAYOUT, "onLayout", boolean.class, int.class, int.class,
                             int.class, int.class, after(layout -> {
                                 String change = ControlCenter.apply((ViewGroup) layout.thisObject);
@@ -218,6 +223,12 @@ public final class MainHook implements IXposedHookLoadPackage {
         hook(cl, ImageView.class.getName(), "onDraw", Canvas.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 ImageView icon = (ImageView) p.thisObject;
+                if (icon.getTag(ControlCenter.ICON) != null) {
+                    try {
+                        if (drawers.get().control((Canvas) p.args[0], icon)) p.setResult(null);
+                    } catch (Throwable t) { failed("control symbol", t); }
+                    return;
+                }
                 if (icon.getTag(PLANE) == Boolean.TRUE) {
                     try {
                         View root = statusBar(icon);
@@ -515,5 +526,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v16] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v17] " + message); }
 }

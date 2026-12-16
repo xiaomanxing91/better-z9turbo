@@ -9,7 +9,7 @@ ADB=${ADB:-adb}
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 APK="app/build/outputs/apk/debug/app-debug.apk"
 LSPD_LOG_DIR="/data/adb/lspd/log"
-TAG="IQOO-iOS [Phase1-v16]"
+TAG="IQOO-iOS [Phase1-v17]"
 
 say()  { printf '[deploy] %s\n' "$*"; }
 warn() { printf '[warn] %s\n' "$*" >&2; }
@@ -55,10 +55,10 @@ for ((attempt=0; attempt<60; attempt++)); do
   LOG_FULL=$(root_shell "tail -n +$START $NEW_LOG | grep -F \"$TAG\"" 2>/dev/null) || continue
   seen 'all hooks registered' && seen 'home battery drawn' && break
 done
-[[ -n $LOG_FULL ]] || die "未发现新的 v16 日志，请检查设备连接、root 和 LSPosed 作用域"
+[[ -n $LOG_FULL ]] || die "未发现新的 v17 日志，请检查设备连接、root 和 LSPosed 作用域"
 printf '%s\n' "$LOG_FULL" | tail -n 35
 
-say "检查 v16 钩子证据"
+say "检查 v17 钩子证据"
 FAIL=0
 for marker in "all hooks registered" "home battery drawn"; do
   if seen "$marker"; then
@@ -68,12 +68,12 @@ for marker in "all hooks registered" "home battery drawn"; do
     FAIL=1
   fi
 done
-for marker in "shade sliders arranged" "shade grid compacted" {home,lock}" SIM gap closed" {home,shade}" clock styled" {lock,shade}" battery drawn" {home,lock,shade}" signal drawn" {home,lock,shade}" wifi drawn" {home,lock,shade}" speed hidden"; do
+for marker in "shade connectivity arranged" "shade grid compacted" {home,lock}" SIM gap closed" {home,shade}" clock styled" {lock,shade}" battery drawn" {home,lock,shade}" signal drawn" {home,lock,shade}" wifi drawn" {home,lock,shade}" speed hidden"; do
   if seen "$marker"; then
     say "OK: $marker"
   else
     say "本次未触发: $marker (需相应网络状态和绘制事件)"
   fi
 done
-[ "$FAIL" = "0" ] || die "v16 注入或顶部状态栏初始化证据不完整"
+[ "$FAIL" = "0" ] || die "v17 注入或顶部状态栏初始化证据不完整"
 say "顶部初始化已验证。锁屏、下拉状态栏及网络切换效果需要分别核对。"

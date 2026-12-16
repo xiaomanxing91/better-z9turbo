@@ -16,6 +16,10 @@ final class IosIconDrawer {
     private final Path path = new Path();
     private final BatteryFace battery = new BatteryFace();
 
+    boolean control(Canvas canvas, ImageView image) {
+        return ControlCenter.drawTileIcon(image, canvas, glyphPaint, path);
+    }
+
     private static int tint(ImageView view, int fallback) {
         ColorStateList list = view.getImageTintList();
         int color = list == null ? fallback : list.getColorForState(view.getDrawableState(), list.getDefaultColor());

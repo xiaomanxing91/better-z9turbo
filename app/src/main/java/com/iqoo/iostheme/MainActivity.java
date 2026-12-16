@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v16     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v17     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
@@ -76,11 +76,54 @@ public class MainActivity extends Activity {
         label(body,"电池示例依次为普通充电 25%、快充 96%、未充电 96%、满电、低电量和省电模式。",13,0xffa6a7af);
         label(body,"双卡与电量",18,0xffffffff);
         label(body,"上排是默认数据卡，下排是另一张卡。右上角下拉可查看各自的运营商。电池内显示实际电量。",14,0xffc0c1c9);
-        label(body,"控制中心",18,0xffffffff);
-        label(body,"竖屏时亮度在左，音量在右。下方圆形开关只显示图标，可在编辑页查看名称。",14,0xffc0c1c9);
+        label(body,"控制中心 · 布局示意",18,0xffffffff);
+        addConnectionPreview(body);
+        label(body,"竖屏下拉后，点左上角的加号编辑快捷开关。连接卡右上角为 vivo 互传，右下角依次为移动数据、蓝牙、热点和定位。可用按钮以系统支持为准。",14,0xffc0c1c9);
         label(body,"启用模块",18,0xffffffff);
         label(body,"在 LSPosed 中启用模块并勾选「系统界面」，然后点上方按钮重新加载。若需要框架软重启，请使用 SukiSU Nova。",14,0xffc0c1c9);
         setContentView(page);
+    }
+
+    private void addConnectionPreview(LinearLayout body) {
+        View preview = new View(this) {
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Path path = new Path();
+            final ConnectionGeometry card = ConnectionGeometry.of(462, 462, 161);
+            final ControlSymbol[] shortcuts = {ControlSymbol.FLASHLIGHT, ControlSymbol.TIMER,
+                    ControlSymbol.RECORD, ControlSymbol.SCANNER, ControlSymbol.CALCULATOR,
+                    ControlSymbol.CAMERA, ControlSymbol.DARK, ControlSymbol.BATTERY};
+
+            @Override protected void onDraw(Canvas c) {
+                int save = c.save();
+                float scale = Math.min(getWidth() / 994f, getHeight() / 462f);
+                c.translate((getWidth() - 994 * scale) / 2, (getHeight() - 462 * scale) / 2);
+                c.scale(scale, scale);
+                paint.setColor(0xff242427);
+                c.drawRoundRect(0, 0, 462, 462, 108, 108, paint);
+                circle(c, card.left(), card.upper(), card.large(), ControlSymbol.AIRPLANE, 0);
+                circle(c, card.right(), card.upper(), card.large(), ControlSymbol.SHARE, 0);
+                circle(c, card.left(), card.lower(), card.large(), ControlSymbol.WIFI, 0xff2984f7);
+                circle(c, card.right(), card.lower(), card.small(), ControlSymbol.CELLULAR, 0xff35b966);
+                circle(c, card.farSmall(), card.lower(), card.small(), ControlSymbol.BLUETOOTH, 0xff2984f7);
+                circle(c, card.right(), card.lowerSmall(), card.small(), ControlSymbol.HOTSPOT, 0);
+                circle(c, card.farSmall(), card.lowerSmall(), card.small(), ControlSymbol.LOCATION, 0);
+                for (int i = 0; i < shortcuts.length; i++)
+                    circle(c, 528 + i % 3 * 165, 5 + i / 3 * 156, 140, shortcuts[i], 0);
+                c.restoreToCount(save);
+            }
+
+            void circle(Canvas c, int x, int y, int side, ControlSymbol glyph, int fill) {
+                float r = side / 2f;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(fill == 0 ? 0xff46464a : fill);
+                c.drawCircle(x + r, y + r, r, paint);
+                glyph.paint(c, paint, path, x + r, y + r, side * (side > 150 ? .44f : .53f), -1, fill != 0);
+            }
+        };
+        preview.setContentDescription("连接卡和八个快捷键的静态示例");
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(150));
+        params.topMargin = dp(12);
+        body.addView(preview, params);
     }
 
     private void addRestartControl(LinearLayout body) {
