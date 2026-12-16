@@ -30,11 +30,11 @@ final class LayoutEditor extends View {
                 var slot=grid.layout.find(grid.selected);
                 switch(title){
                     case "参考布局" -> grid.layout=ControlLayout.parse(ControlLayout.PRESET);
-                    case "切换宽度" -> {if(slot!=null&&!slot.slider())grid.accept(grid.layout.move(slot,slot.cell(),slot.id().equals("music")?(slot.w()==4?2:4):(slot.w()==1?2:1)));}
+                    case "切换宽度" -> {if(slot!=null&&!slot.slider()&&!slot.connection())grid.accept(grid.layout.move(slot,slot.cell(),slot.id().equals("music")?(slot.w()==4?2:4):(slot.w()==1?2:1)));}
                     case "移除" -> {if(slot!=null&&grid.layout.items.size()>1)grid.layout.items.remove(slot);}
                     case "添加" -> {var ids=ControlLayout.names.keySet().stream().filter(id->grid.layout.find(id)==null).toArray(String[]::new);
                         if(ids.length>0)new AlertDialog.Builder(a).setTitle("添加控件").setItems(java.util.Arrays.stream(ids).map(ControlLayout.names::get).toArray(String[]::new),(dialog,n)->{
-                            if(!grid.layout.add(ids[n],ids[n].equals("music")?4:1))grid.notice("没有可用位置");grid.invalidate();}).show();}
+                            if(!grid.layout.add(ids[n],ids[n].equals("music")?4:ids[n].equals("connect_group")?2:1))grid.notice("没有可用位置");grid.invalidate();}).show();}
                 }grid.invalidate();
             });
         }
@@ -48,17 +48,18 @@ final class LayoutEditor extends View {
     @Override protected void onDraw(Canvas c){float u=getWidth()/4f,g=u*.075f;
         for(var s:(candidate==null?layout:candidate).items){float x=s.x()*u+g,y=s.y()*u+g,w=s.w()*u-2*g,h=s.h()*u-2*g;
             rect.set(x,y,x+w,y+h);paint.setStyle(Paint.Style.FILL);paint.setColor(0xff45454a);float r=Math.min(w,h)*(s.id().equals("music")?.19f:.5f);c.drawRoundRect(rect,r,r,paint);
-            ControlSymbol icon=s.slider()?s.id().equals("brightness")?ControlSymbol.SUN:ControlSymbol.SPEAKER:s.id().equals("music")?ControlSymbol.MUSIC:ControlSymbol.forSpec(s.id());
+            ControlSymbol icon=s.slider()?s.id().equals("brightness")?ControlSymbol.SUN:ControlSymbol.SPEAKER:s.id().equals("music")?ControlSymbol.MUSIC:s.connection()?ControlSymbol.ANTENNA:ControlSymbol.forSpec(s.id());
             if(icon!=null)icon.paint(c,paint,path,x+(s.w()==1?w*.5f:u*.4f),y+h*.5f,u*.43f,Color.WHITE,false);
+            if(icon==null){paint.setColor(Color.WHITE); paint.setTextSize(u*.16f); c.drawText(ControlLayout.names.get(s.id()).substring(0,1),x+w*.44f,y+h*.57f,paint);}
             if(s.w()>1){paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);paint.setTextSize(u*.15f);c.drawText(ControlLayout.names.get(s.id()),x+u*.78f,y+h*.5f+u*.055f,paint);}
-            if(s.id().equals(selected)){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setColor(0xff75befe);c.drawRoundRect(rect,r,r,paint);paint.setStyle(Paint.Style.FILL);if(!s.slider())c.drawCircle(x+w-g,y+h-g,g*.85f,paint);}
+            if(s.id().equals(selected)){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setColor(0xff75befe);c.drawRoundRect(rect,r,r,paint);paint.setStyle(Paint.Style.FILL);if(!s.slider()&&!s.connection())c.drawCircle(x+w-g,y+h-g,g*.85f,paint);}
         }
     }
     @Override public boolean onTouchEvent(MotionEvent e){float u=getWidth()/4f;if(u<=0)return false;
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN -> {int x=(int)(e.getX()/u),y=(int)(e.getY()/u);picked=null;candidate=null;
                 for(var s:layout.items)if(x>=s.x()&&x<s.x()+s.w()&&y>=s.y()&&y<s.y()+s.h()){picked=s;break;}
-                if(picked==null)return false;resize=picked.id().equals(selected)&&!picked.slider()&&e.getX()/u>picked.x()+picked.w()-.35f&&e.getY()/u>picked.y()+picked.h()-.35f;
+                if(picked==null)return false;resize=picked.id().equals(selected)&&!picked.slider()&&!picked.connection()&&e.getX()/u>picked.x()+picked.w()-.35f&&e.getY()/u>picked.y()+picked.h()-.35f;
                 selected=picked.id();dx=e.getX()/u-picked.x();dy=e.getY()/u-picked.y();getParent().requestDisallowInterceptTouchEvent(true);invalidate();return true;}
             case MotionEvent.ACTION_MOVE -> {if(picked==null)return false;int width=picked.w(),cell=picked.cell();
                 if(resize){float span=e.getX()/u-picked.x();width=picked.id().equals("music")?(span>=3?4:2):(span>=1.4f?2:1);}

@@ -871,6 +871,7 @@ final class ControlPages {
                     }
                     if (savedLayout != null) {
                         CustomControls candidate = new CustomControls(getContext(), savedLayout);
+                        candidate.openConnections = () -> select(CONNECTIONS, true);
                         if (candidate.populate(grid, connection, mediaContent, grid.getWidth(), getHeight()-cardTop()-dp(54))) {
                             if (custom != null) removeView(custom);
                             custom = candidate;

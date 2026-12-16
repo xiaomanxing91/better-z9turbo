@@ -484,6 +484,20 @@ final class ControlCenter {
             }
         }
 
+        private final java.util.Map<String, View> layoutSources = new java.util.HashMap<>();
+
+        View layoutSource(String spec) {
+            if (!layoutSources.containsKey(spec)) {
+                View tile = null;
+                try {
+                    FrameLayout frame = addNativeButton(spec);
+                    if (frame != null) tile = frame.getChildAt(0);
+                } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+                layoutSources.put(spec, tile);
+            }
+            return layoutSources.get(spec);
+        }
+
         private FrameLayout addNativeButton(String spec) {
             Object host = XposedHelpers.getObjectField(card, "mSuperHost");
             List<?> records = (List<?>) XposedHelpers.getObjectField(card, "mRecords");
@@ -598,6 +612,13 @@ final class ControlCenter {
             return rect != null && rect.left == view.getLeft() && rect.top == view.getTop()
                     && rect.right == view.getRight() && rect.bottom == view.getBottom();
         }
+    }
+
+    static boolean isRingTile(View tile) {
+        for (View v=tile; v!=null; v=v.getParent() instanceof View p ? p : null) {
+            if (RING_GROUP.equals(v.getClass().getName())) return true;
+        }
+        return false;
     }
 
     private static void arrangeRing(ViewGroup grid, boolean live) {

@@ -10,6 +10,7 @@ final class CustomControls extends FrameLayout {
     private final ControlLayout layout;
     private int rows, unavailable;
     private boolean connectionStyle;
+    Runnable openConnections;
     void styleConnections() { connectionStyle=true; }
     boolean hasUnavailable() { return unavailable > 0; }
     MusicPage musicCard() {
@@ -34,10 +35,12 @@ final class CustomControls extends FrameLayout {
         int gap=Math.max(1,unit/14); int bound=0;
         for(var s:layout.items){
             View source=sources.get(s.id());View v;
+            if (source==null && card!=null && !s.slider() && !s.connection()
+                    && !s.id().equals("music") && !s.id().equals("vpn")) source=card.layoutSource(s.id());
             if(s.id().equals("music")&&media!=null){
                 bound++; MusicPage music=new MusicPage(getContext());music.compact();music.show(media);v=music;
             }else{
-                if(source==null && !s.id().equals("vpn")) unavailable++; else bound++;
+                if(source==null && !s.connection() && !s.id().equals("vpn")) unavailable++; else bound++;
                 v=new Tile(s,source);
             }
             var p = new FrameLayout.LayoutParams(s.w()*unit-2*gap, s.h()*unit-2*gap);
@@ -63,7 +66,12 @@ final class CustomControls extends FrameLayout {
     }
     private final class Tile extends View {
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        Tile(ControlLayout.Slot s,View v){super(CustomControls.this.getContext());source=v;slot=s;setContentDescription(name());setFocusable(true);if (s.id().equals("vpn")) {
+        Tile(ControlLayout.Slot s,View v){super(CustomControls.this.getContext());source=v;slot=s;setContentDescription(name());setFocusable(true);if (s.connection()) {
+                setOnClickListener(w->{if(openConnections!=null)openConnections.run();});
+                setOnLongClickListener(w->{performClick();return true;});
+                return;
+            }
+            if (s.id().equals("vpn")) {
                 setOnClickListener(w->{try{getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}});
                 return;
             }
@@ -90,11 +98,35 @@ final class CustomControls extends FrameLayout {
                     }
                 }catch(RuntimeException ignored){}
             }
+            if(slot.connection()) { drawConnectionGroup(c,w,h); return; }
             boolean on=state==2;
-            if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on?0xff17171a:0xfff7f7fa;
-            p.setStyle(Paint.Style.FILL);p.setColor(on?0xfff5f5f7:0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
+            if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xff17171a:0xfff7f7fa;
+            p.setStyle(Paint.Style.FILL);p.setColor(on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xfff5f5f7:0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
             ControlSymbol glyph=switch(slot.id()){case "music"->ControlSymbol.MUSIC;case "brightness"->ControlSymbol.SUN;case "volume"->ControlSymbol.SPEAKER;default->ControlSymbol.forSpec(slot.id());};if(glyph!=null)glyph.paint(c,p,path,slot.w()==1?w/2:u/2,h/2,u*.46f,on?switch(slot.id()){case "wifi","bluetooth"->0xff3696ea;case "cellular"->0xff46b85e;case "offline"->0xffff8b37;default->ink;}:ink,on);
+            if(glyph==null) {
+                View icon=source==null?null:source.findViewById(android.R.id.icon);
+                float cx=slot.w()==1?w/2:u/2;
+                if(icon instanceof ImageView image && image.getDrawable()!=null) {
+                    var drawable=image.getDrawable(); Rect old=new Rect(drawable.getBounds());
+                    int save=c.save();c.translate(cx-u*.23f,h*.27f);
+                    try { drawable.setBounds(0,0,(int)(u*.46f),(int)(u*.46f)); drawable.draw(c); }
+                    finally { drawable.setBounds(old);c.restoreToCount(save); }
+                } else {
+                    p.setColor(ink);p.setTextSize(u*.24f);c.drawText(name().substring(0,1),cx-u*.12f,h*.59f,p);
+                }
+            }
             if(slot.w()>1){float x=u*.87f;p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setTextSize(u*.18f);String name=ControlLayout.names.get(slot.id());c.drawText(name,x,h*.46f,p);p.setAlpha(161);p.setTextSize(u*.16f);if(detail.trim().isEmpty()&&state!=0)detail=on?"打开":"关闭";c.drawText(TextUtils.ellipsize(detail,new android.text.TextPaint(p),Math.max(0,w-x-u*.14f),TextUtils.TruncateAt.END).toString(),x,h*.68f,p);}
+        }
+        private void drawConnectionGroup(Canvas c,float w,float h){
+            float unit=Math.min(w,h);
+            p.setStyle(Paint.Style.FILL);p.setColor(0x66404048);
+            c.drawRoundRect(0,0,w,h,unit*.24f,unit*.24f,p);
+            ControlSymbol[] symbols={ControlSymbol.AIRPLANE,ControlSymbol.SHARE,ControlSymbol.WIFI,ControlSymbol.MORE};
+            for(int i=0;i<symbols.length;i++) {
+                float x=w*(i%2==0?.27f:.73f),y=h*(i<2?.27f:.73f);
+                p.setColor(0x40ffffff);c.drawCircle(x,y,unit*.18f,p);
+                symbols[i].paint(c,p,path,x,y,unit*.20f,Color.WHITE,false);
+            }
         }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
             boolean square=slot.square();float u=square?h*.5f:h;

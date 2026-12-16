@@ -16,6 +16,17 @@ final class ControlLayout {
                 "计算器","屏幕录制","相机","深色模式","定位","互传","个人热点","振动","静音","扫一扫","计时器"};
         for (int i=0; i<ids.length; i++) names.put(ids[i],labels[i]);
     }
+    static {
+        String[] more = {"connect_group:连接方块", "nfc:NFC", "screenshot:截屏", "screen_lock:锁屏",
+                "auto_brightness:自动亮度", "eye_mode:护眼模式", "auto_color_temp:自动色温", "dnd_group:勿扰",
+                "performance_mode:性能模式", "monster_mode:Monster 模式", "game_mode:游戏模式",
+                "split_screen:分屏", "mini_screen:小屏模式", "multi_screen:多屏协同", "wireless:无线投屏",
+                "connect_computer:连接电脑", "mictoggle:麦克风访问", "cameratoggle:相机访问",
+                "record:录音", "data_switch:切换数据卡", "sps_mode:超级省电", "direct_charge:直驱供电",
+                "carsickness:晕车缓解", "double_frame_rate:插帧", "video_super:视频增强", "hdr:HDR",
+                "smart_light:智慧亮度", "motor_mode:骑行模式", "global_search:全局搜索"};
+        for (String item:more) { String[] pair=item.split(":",2); names.put(pair[0],pair[1]); }
+    }
     static final String PRESET = "1;music,0,4;wifi,8,2;cellular,10,2;offline,12,2;bluetooth,14,2;brightness,16,1;"
             + "portrait_mode,17,1;lower_power_mode,18,1;volume,19,1;flashlight,21,1;calculator,22,1;"
             + "location,24,1;screen_record,25,1;night_mode,26,1;camera,27,1";
@@ -30,11 +41,12 @@ final class ControlLayout {
         Slot(String id, int cell, int w) { this(id,cell,w,false); }
         int x() { return cell % 4; }
         int y() { return cell / 4; }
+        boolean connection() { return id.equals("connect_group"); }
         boolean slider() { return id.equals("brightness") || id.equals("volume"); }
-        int h() { return square || slider() || id.equals("music") ? 2 : 1; }
+        int h() { return square || connection() || slider() || id.equals("music") ? 2 : 1; }
         boolean valid() {
             return names.containsKey(id) && cell >= 0 && cell < ROWS*4 && x()+w <= 4 && y()+h() <= ROWS
-                    && (slider() ? w==1 : id.equals("music") ? w==2 || w==4 : w==1 || w==2);
+                    && (connection() ? w==2 : slider() ? w==1 : id.equals("music") ? w==2 || w==4 : w==1 || w==2);
         }
         boolean hits(Slot other) {
             return x()<other.x()+other.w && other.x()<x()+w && y()<other.y()+other.h() && other.y()<y()+h();

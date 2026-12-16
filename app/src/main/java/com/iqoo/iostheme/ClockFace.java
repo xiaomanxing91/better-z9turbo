@@ -39,8 +39,6 @@ final class ClockFace implements TransformationMethod {
     }
 
     static void compact(TextView clock) {
-        clock.setIncludeFontPadding(false);
-        clock.setSingleLine(true);
         // Keep the status drawable in the same measured line. Repeated font
         // changes must not accumulate the inset or leave a stale moon size.
         int start = clock.getPaddingStart();
