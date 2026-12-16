@@ -616,5 +616,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v24] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v25] " + message); }
 }

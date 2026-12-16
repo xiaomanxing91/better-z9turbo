@@ -114,6 +114,13 @@ final class MusicPage extends ViewGroup {
         });
     }
 
+    private boolean compactCard;
+
+    void compact() {
+        compactCard = true;
+        for (View v : new View[]{artist, elapsed, remaining, volume, speaker}) v.setVisibility(GONE);
+    }
+
     void show(View compact) {
         source = compact;
         if (material == null && compact != null) attachNativeMaterial(compact);
@@ -417,6 +424,17 @@ final class MusicPage extends ViewGroup {
     @Override protected void onMeasure(int width, int height) {
         int w = MeasureSpec.getSize(width), h = MeasureSpec.getSize(height);
         setMeasuredDimension(w, h);
+        if (compactCard) {
+            pad = dp(10);
+            coverSide = Math.max(0, Math.min(h - 2 * pad, w / 3));
+            int rest = Math.max(1, w - coverSide - 3 * pad);
+            measure(cover, coverSide, coverSide); measure(placeholder, coverSide, coverSide);
+            measure(title, rest, h / 4); measure(seek, rest, h / 5);
+            for (View v : new View[]{previous, toggle, next}) measure(v, rest / 3, h / 3);
+            if (material != null) measure(material, w, h);
+            title.setTextSize(14);
+            return;
+        }
         pad = dp(22); spacing = dp(12); row = dp(56); details = dp(56); timeline = dp(50); end = dp(42);
         int inner = Math.max(1, w - 2 * pad);
         // Keep all controls reachable on short panels; the cover gives up height first.
@@ -430,6 +448,16 @@ final class MusicPage extends ViewGroup {
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (compactCard) {
+            int y = (getHeight() - coverSide) / 2, x = 2 * pad + coverSide;
+            if (material != null) place(material, 0, 0);
+            place(cover, pad, y); place(placeholder, pad, y);
+            place(title, x, getHeight() / 9);
+            int step = previous.getMeasuredWidth();
+            place(previous, x, getHeight()/3); place(toggle, x+step, getHeight()/3); place(next, x+2*step, getHeight()/3);
+            place(seek, x, getHeight()*3/4);
+            return;
+        }
         int inner = getWidth() - 2 * pad;
         int fixed = 2 * pad + spacing * 2 + details + timeline + row + end;
         int y = pad + Math.max(0, (getHeight() - coverSide - fixed) / 2);

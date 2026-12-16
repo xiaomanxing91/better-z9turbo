@@ -36,8 +36,12 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v24     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v25     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
+        Button editLayout = new Button(this);
+        editLayout.setText("自定义控制中心布局");
+        editLayout.setOnClickListener(v -> LayoutEditor.show(this));
+        body.addView(editLayout);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
                 final BatteryFace battery = new BatteryFace();

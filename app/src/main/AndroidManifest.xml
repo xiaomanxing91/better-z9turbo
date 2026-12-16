@@ -12,13 +12,15 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v24 · 时间与勿扰间距、音量展开动画修复" />
+            android:value="iQOO 状态栏 v25 · 控制中心自定义布局" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
         <meta-data
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
+
+        <meta-data android:name="xposedsharedprefs" android:value="true" />
 
         <activity
             android:name=".MainActivity"

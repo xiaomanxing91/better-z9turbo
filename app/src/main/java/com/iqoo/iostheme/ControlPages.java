@@ -32,6 +32,11 @@ final class ControlPages {
     private ControlCenter.ConnectionCard connection;
     private CardTransform transform;
     private MusicPage player;
+    private CustomControls custom;
+    private View hiddenScroller;
+    private boolean customChecked;
+    private ControlLayout savedLayout;
+    private boolean retriedCustom;
     private ValueAnimator animation;
     private float pull, preview, scale = 1f, opacity = 1f, scrubAlpha = 1f;
     private View status, contentTarget;
@@ -396,7 +401,7 @@ final class ControlPages {
 
     private void applyContentFrame() {
         float contentAlpha = opacity * scrubAlpha;
-        View target = page == MUSIC ? player : scroller;
+        View target = page == MUSIC ? player : custom != null && custom.isShown() ? custom : scroller;
         if (contentTarget != target) restoreContent();
         if (scale == 1f && contentAlpha == 1f) restoreContent();
         else if (target != null) {
@@ -627,6 +632,7 @@ final class ControlPages {
 
         void followPanel() {
             if (!showing) return;
+            updateCustom();
             // The plugin fades individual items before the panel spring settles. Read the
             // animated item, not the panel's alpha (already inherited by all five buttons).
             View source = page != FAVORITES && !exiting ? nativeEdit : mediaContent;
@@ -664,6 +670,7 @@ final class ControlPages {
             float gap = dp(24) * PageMotion.serviceSpace(pull, presence);
             if (header != null && status.isAttachedToWindow()) header.follow(shift + gap, topAlpha);
             shiftPage(gap);
+            if (custom != null) move(custom, gap);
             move(rail, gap);
             float reveal = PageMotion.serviceReveal(pull, presence);
             float labelAlpha = topAlpha * reveal;
@@ -708,6 +715,48 @@ final class ControlPages {
             if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
         }
 
+        private void updateCustom() {
+            if (page != FAVORITES || scroller == null) { hideCustom(); return; }
+            if ((!customChecked || savedLayout != null && !retriedCustom && connection != null
+                    && connection.extras[1] != null && (custom == null || custom.hasUnavailable())) && grid != null && grid.getWidth() > 0 && getHeight() > cardTop()) {
+                boolean retry = customChecked;
+                customChecked = true;
+                retriedCustom |= retry;
+                try {
+                    if (!retry) {
+                    var prefs = new de.robv.android.xposed.XSharedPreferences("com.iqoo.iostheme", "control_layout");
+                    savedLayout = ControlLayout.parse(prefs.getString("layout", null));
+                    }
+                    if (savedLayout != null) {
+                        CustomControls candidate = new CustomControls(getContext(), savedLayout);
+                        if (candidate.populate(grid, connection, mediaContent, grid.getWidth(), getHeight()-cardTop()-dp(54))) {
+                            if (custom != null) removeView(custom);
+                            custom = candidate;
+                            addView(custom, 0);
+                            placeCustom();
+                        }
+                    }
+                } catch (Throwable t) { XposedBridge.log("iQOO: custom layout unavailable: " + t.getClass().getSimpleName()); }
+            }
+            if (custom == null) return;
+            if (custom.getVisibility() != VISIBLE) { custom.setVisibility(VISIBLE); custom.refreshTiles(); }
+            if (scroller.getVisibility() == VISIBLE) { hiddenScroller = scroller; scroller.setVisibility(INVISIBLE); }
+        }
+
+        private void hideCustom() {
+            if (custom != null) custom.setVisibility(GONE);
+            if (hiddenScroller != null && hiddenScroller.getVisibility() == INVISIBLE) hiddenScroller.setVisibility(VISIBLE);
+            hiddenScroller = null;
+        }
+
+        private void placeCustom() {
+            if (custom == null || grid == null) return;
+            int width = grid.getWidth(), height = Math.max(1,getHeight()-cardTop()-dp(54));
+            custom.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST));
+            int w=custom.getMeasuredWidth(), h=custom.getMeasuredHeight();
+            position(custom,(getWidth()-w)/2,cardTop(),w,h);
+        }
+
         private float statusBaseShift(Object commonParent) {
             float shift = 0f;
             // Only include the native ancestors. The icon container itself already
@@ -720,12 +769,14 @@ final class ControlPages {
         }
 
         private void holdDetail() {
+            hideCustom();
             if (serviceAnimation != null && serviceAnimation.isRunning()) serviceAnimation.end();
             shiftPage(dp(24) * PageMotion.serviceSpace(pull, presence));
             if (header != null) header.restore();
         }
 
         void restoreHeader() {
+            hideCustom();
             if (header != null) header.restore();
             if (service != null) service.restore();
             if (serviceAnimation != null) serviceAnimation.cancel();
@@ -762,7 +813,7 @@ final class ControlPages {
         }
 
         boolean hits(float x, float y) {
-            return add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
+            return hit(custom, x, y, false) || add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
                     || serviceLabel.isEnabled() && hit(serviceLabel, x, y, false)
                     || rail.getAlpha() > .01f && hit(rail, x, y, false);
         }
@@ -807,6 +858,7 @@ final class ControlPages {
             int start = Math.max(dp(112), Math.round(getHeight() * .48f) - rail.getMeasuredHeight() / 2);
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
             placePlayer();
+            placeCustom();
             alignHeader();
             if (showing) followPanel();
         }
