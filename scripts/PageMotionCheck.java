@@ -53,6 +53,11 @@ public final class PageMotionCheck {
                 float released = PageMotion.HELD + (1 - PageMotion.HELD) * spring;
                 check(released >= .90f && released < 1.01f, "unstable scale");
                 check(PageMotion.headerAlpha(t, 1f) == 0f, "top visible while scrubbing");
+                float service = PageMotion.serviceReveal(t, 1);
+                float space = PageMotion.serviceSpace(t, 1);
+                check(service <= space + .001f, "label appeared before room was available");
+                check(PageMotion.serviceSpace(t, 0) == 0 && PageMotion.serviceReveal(t, 0) == 0, "empty service row");
+                check(PageMotion.serviceSpace(1, spring) <= 1.05f, "service spring overshot");
                 check(PageMotion.headerOffset(t, 400) <= 0f, "overshoot on drag");
                 if (f > 0) check(PageMotion.headerOffset(t, 400) > PageMotion.headerOffset((f - 1f) / hz, 400), "stalled header");
                 frames++;
@@ -60,6 +65,8 @@ public final class PageMotionCheck {
             check(peak > 1.015f && PageMotion.spring(1) == 1f, "spring does not settle");
         }
         check(PageMotion.headerAlpha(0, 0) == 0 && PageMotion.headerAlpha(1, 0) == 1, "header endpoints");
+        near(PageMotion.serviceSpace(1, 1), 1, "open service spacing");
+        near(PageMotion.serviceReveal(1, 1), 1, "open service label");
         check(PageMotion.headerAlpha(.3f, 0) > .25f, "late header");
         for (int factor : new int[]{1, 2, 3, 4}) {
             for (int i = 0; i < 3; i++) {

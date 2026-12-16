@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Collections;
 
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -42,6 +43,8 @@ final class ControlCenter {
     static final int ICON = 0x1f00a013;
     private static final int LIVE = 0x1f00a014;
     private static final int RING = 0x1f00a015;
+    private static final int HIDE_LABEL = 0x1f00a036;
+    private static final Rect EMPTY = new Rect();
 
     static String apply(ViewGroup grid) {
         boolean live = grid.getWidth() > 0 && liveGrid(grid);
@@ -71,8 +74,43 @@ final class ControlCenter {
             if (connected) return "shade connectivity arranged";
             if (arranged) return "shade sliders arranged";
         }
-        if (live && CUSTOM.equals(type) && compact(grid)) return "shade grid compacted";
+        if (CUSTOM.equals(type)) {
+            boolean packed = live && compact(grid);
+            for (int i = 0; i < grid.getChildCount(); i++) {
+                View tile = grid.getChildAt(i);
+                if (TILE.equals(tile.getClass().getName()) && tile instanceof ViewGroup group
+                        && group.getChildCount() > 1 && named(group.getChildAt(1), "tile_label"))
+                    clipLabel(group.getChildAt(1), packed);
+            }
+            if (packed) return "shade grid compacted";
+        }
         return null;
+    }
+
+    // Native press animations scale the whole tile, exposing text below the
+    // circle. Clip just the label, independent of alpha, preserving TalkBack.
+    private static void clipLabel(View label, boolean hide) {
+        if (hide) {
+            if (label.getTag(HIDE_LABEL) == null) {
+                Rect original = label.getClipBounds();
+                label.setTag(HIDE_LABEL, original == null ? Boolean.TRUE : original);
+            }
+            label.setClipBounds(EMPTY);
+        } else if (label.getTag(HIDE_LABEL) != null) {
+            Object saved = label.getTag(HIDE_LABEL);
+            label.setClipBounds(saved instanceof Rect rect ? rect : null);
+            label.setTag(HIDE_LABEL, null);
+        }
+    }
+
+    static boolean iconOnly(View tile) {
+        if (tile instanceof ViewGroup group && group.getChildCount() > 1
+                && group.getChildAt(1).getTag(HIDE_LABEL) != null) return true;
+        for (View v = tile; v != null; v = v.getParent() instanceof View p ? p : null) {
+            if (v.getTag(CONNECTION) instanceof ConnectionCard card) return card.arranged;
+            if (v.getTag(LIVE) == Boolean.TRUE) break;
+        }
+        return false;
     }
 
     private static boolean arrangeConnections(RelativeLayout root) {
@@ -117,15 +155,35 @@ final class ControlCenter {
         return null;
     }
 
-    private record TileIcon(ControlSymbol symbol, int state, boolean fixed) { }
+    private record TileIcon(ControlSymbol symbol, int state, boolean fixed, int tint) { }
+
+    static void refreshAfterEdit(ViewGroup fixed) {
+        if (fixed == null || !(fixed.getParent() instanceof ViewGroup parent)) return;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View grid = parent.getChildAt(i);
+            if (!liveGrid(grid)) continue;
+            grid.setTag(LIVE, Boolean.TRUE);
+            updateExistingIcons(grid, true);
+            grid.requestLayout();
+        }
+    }
 
     private static void updateExistingIcons(View view, boolean live) {
         if (view instanceof ImageView image && SLASH.equals(image.getClass().getName())) {
-            if (live && image.getTag(ICON) == null && image.getParent() instanceof View owner
+            if (live && image.getParent() instanceof View owner
                     && ICON_VIEW.equals(owner.getClass().getName())) {
                 // The plugin may have populated the tile before our ClassLoader hook was installed.
                 Object state = XposedHelpers.getObjectField(owner, "mFullState");
-                cacheTileIcon(owner, image, state);
+                // mFullState is only the pending animation state on OriginOS 6.
+                for (View v = owner; state == null && v.getParent() instanceof View parent; ) {
+                    v = parent;
+                    if (v.getTag(LIVE) == Boolean.TRUE) break;
+                    if (TILE.equals(v.getClass().getName())) {
+                        state = XposedHelpers.getObjectField(v, "mQSTileState");
+                        break;
+                    }
+                }
+                if (state != null) cacheTileIcon(owner, image, state);
             }
             image.invalidate();
         } else if (view instanceof ViewGroup group) {
@@ -139,11 +197,23 @@ final class ControlCenter {
                 || XposedHelpers.getBooleanField(owner, "mIsDetailTile")) return;
         ControlSymbol symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(owner, "mIconSpec"));
         TileIcon next = symbol == null || state == null || XposedHelpers.getBooleanField(state, "disabledByPolicy")
-                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false);
+                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false, stateTint(state));
         if (next == null ? image.getTag(ICON) != null : !next.equals(image.getTag(ICON))) {
             image.setTag(ICON, next);
             image.invalidate();
         }
+    }
+
+    private static int stateTint(Object state) {
+        // The editor can return a Drawable tinted directly via setTint(), which
+        // leaves ImageView.getImageTintList() and getColorFilter() empty.
+        try {
+            Object view = XposedHelpers.getObjectField(state, "tileViewState");
+            Object icon = view == null ? null : XposedHelpers.getObjectField(view, "iconState");
+            if (icon != null && XposedHelpers.getBooleanField(icon, "useTint"))
+                return XposedHelpers.getIntField(icon, "iconTintColor");
+        } catch (RuntimeException | LinkageError ignored) { }
+        return Color.TRANSPARENT;
     }
 
     static boolean drawTileIcon(ImageView image, Canvas canvas, Paint paint, Path path) {
@@ -173,8 +243,9 @@ final class ControlCenter {
         // use a color filter instead of a tint list.
         android.graphics.ColorFilter filter = image.getColorFilter();
         if (filter == null) filter = image.getDrawable().getColorFilter();
-        if (filter == null && tint == null && !icon.fixed) return false;
-        int color = filter != null || tint == null ? Color.WHITE : tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
+        if (filter == null && tint == null && !icon.fixed && Color.alpha(icon.tint) == 0) return false;
+        int color = filter != null ? Color.WHITE : tint != null ? tint.getColorForState(image.getDrawableState(), tint.getDefaultColor())
+                : icon.fixed ? Color.WHITE : icon.tint;
         int alpha = Color.alpha(color) * image.getImageAlpha() / 255;
         int edge = Math.min(image.getWidth(), image.getHeight());
         float ratio = switch (symbol) {
@@ -236,7 +307,7 @@ final class ControlCenter {
     }
 
     private static void markIcon(ImageView image, ControlSymbol symbol) {
-        if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true)); image.invalidate(); }
+        if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true, Color.WHITE)); image.invalidate(); }
     }
 
     static final class ConnectionCard {
@@ -573,6 +644,46 @@ final class ControlCenter {
         return false;
     }
 
+    // This ROM lays out the fixed row in reverse record order. During detail
+    // transitions the slider child can disappear, but the tile spec stays put.
+    // Only change the order for the synchronous native layout call.
+    static final class SliderOrder {
+        private final List<?> records;
+        private final int index;
+        private final Object light, volume;
+
+        private SliderOrder(List<?> records, int index) {
+            this.records = records;
+            this.index = index;
+            light = records.get(index);
+            volume = records.get(index + 1);
+        }
+
+        static SliderOrder begin(ViewGroup grid) {
+            if (!FIXED.equals(grid.getClass().getName()) || !liveGrid(grid)) return null;
+            if (!(XposedHelpers.callMethod(grid, "getTileRecords") instanceof List<?> records)) return null;
+            for (int i = 0; i + 1 < records.size(); i++) {
+                if (!"light_seek_bar".equals(spec(records.get(i)))
+                        || !"volume_seek_bar".equals(spec(records.get(i + 1)))) continue;
+                SliderOrder change = new SliderOrder(records, i);
+                Collections.swap(records, i, i + 1);
+                return change;
+            }
+            return null;
+        }
+
+        private static Object spec(Object record) {
+            Object tile = XposedHelpers.getObjectField(record, "tile");
+            return tile == null ? null : XposedHelpers.callMethod(tile, "getTileSpec");
+        }
+
+        void restore() {
+            if (index + 1 < records.size() && records.get(index) == volume && records.get(index + 1) == light)
+                Collections.swap(records, index, index + 1);
+        }
+    }
+
+    // Compatibility fallback for builds without the fixed-row record API.
     private static boolean sliders(ViewGroup grid) {
         View brightness = null, volume = null;
         for (int i = 0; i < grid.getChildCount(); i++) {

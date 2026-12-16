@@ -93,6 +93,12 @@ public final class MainHook implements IXposedHookLoadPackage {
                 ClassLoader loader = clock.getClass().getClassLoader();
                 if (loader != null && loader != panelLoader) {
                     panelLoader = loader;
+                    hook(loader, ControlCenter.TILE, "showOrHideShadowLabel", boolean.class, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam p) {
+                            if (Boolean.TRUE.equals(p.args[0]) && ControlCenter.iconOnly((View) p.thisObject))
+                                p.setResult(null);
+                        }
+                    });
                     hook(loader, ControlCenter.ICON_VIEW, "setIcon", ImageView.class, ControlCenter.STATE,
                             boolean.class, after(icon -> ControlCenter.cacheTileIcon((View) icon.thisObject,
                                     (ImageView) icon.args[0], icon.args[1])));
@@ -135,10 +141,24 @@ public final class MainHook implements IXposedHookLoadPackage {
                             after(editor -> ControlPages.editing((View) XposedHelpers.getObjectField(
                                     editor.thisObject, "mQsPanel"), (boolean) editor.args[0])));
                     hook(loader, ControlCenter.LAYOUT, "onLayout", boolean.class, int.class, int.class,
-                            int.class, int.class, after(layout -> {
-                                String change = ControlCenter.apply((ViewGroup) layout.thisObject);
-                                if (change != null) once(change);
-                            }));
+                            int.class, int.class, new XC_MethodHook() {
+                                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                                    try {
+                                        ControlCenter.SliderOrder order = ControlCenter.SliderOrder.begin((ViewGroup) p.thisObject);
+                                        if (order != null) p.setObjectExtra("iqoo.sliders", order);
+                                    } catch (Throwable t) { failed("slider positions", t); }
+                                }
+
+                                @Override protected void afterHookedMethod(MethodHookParam p) {
+                                    try {
+                                        if (p.getObjectExtra("iqoo.sliders") instanceof ControlCenter.SliderOrder order)
+                                            order.restore();
+                                        if (p.hasThrowable()) return;
+                                        String change = ControlCenter.apply((ViewGroup) p.thisObject);
+                                        if (change != null) once(change);
+                                    } catch (Throwable t) { failed("onLayout", t); }
+                                }
+                            });
                 }
             }
             if (!HEADER_CLOCK.equals(type)) return;
@@ -470,11 +490,7 @@ public final class MainHook implements IXposedHookLoadPackage {
         clock.setTypeface(font);
         clock.setFontFeatureSettings("'tnum' 1, 'kern' 0");
         clock.setLetterSpacing(0f);
-        if (compact) {
-            clock.setTextSize(16.5f);
-            clock.setIncludeFontPadding(false);
-            clock.setSingleLine(true);
-        }
+        if (compact) ClockFace.compact(clock);
         ClockFace.install(clock);
     }
 
@@ -600,5 +616,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v23] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v24] " + message); }
 }

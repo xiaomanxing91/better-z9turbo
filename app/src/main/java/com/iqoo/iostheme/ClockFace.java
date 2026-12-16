@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 /** Format only the rendered glyphs. OriginOS still sees the unmodified time. */
 final class ClockFace implements TransformationMethod {
+    private static final int INSET = 0x1f00a035;
     private final TransformationMethod previous;
 
     private ClockFace(TransformationMethod previous) { this.previous = previous; }
@@ -25,6 +26,9 @@ final class ClockFace implements TransformationMethod {
     }
 
     static void matchTransition(TextView source, TextView target) {
+        target.setPaddingRelative(source.getPaddingStart(), target.getPaddingTop(),
+                source.getPaddingEnd(), target.getPaddingBottom());
+        target.setCompoundDrawablePadding(source.getCompoundDrawablePadding());
         target.setFontFeatureSettings(source.getFontFeatureSettings());
         target.setLetterSpacing(source.getLetterSpacing());
         target.setTextScaleX(source.getTextScaleX());
@@ -32,6 +36,21 @@ final class ClockFace implements TransformationMethod {
         if (source.getTransformationMethod() instanceof ClockFace) install(target);
         Drawable indicator = source.getCompoundDrawablesRelative()[2];
         setIndicator(target, indicator instanceof StatusGlyph.Indicator d ? d.glyph : null);
+    }
+
+    static void compact(TextView clock) {
+        clock.setTextSize(15.5f);
+        clock.setIncludeFontPadding(false);
+        clock.setSingleLine(true);
+        // Keep the status drawable in the same measured line. Repeated font
+        // changes must not accumulate the inset or leave a stale moon size.
+        int start = clock.getPaddingStart();
+        if (clock.getTag(INSET) instanceof int[] previous && start == previous[1]) start = previous[0];
+        int padded = start + Math.round(3f * clock.getResources().getDisplayMetrics().density);
+        clock.setTag(INSET, new int[]{start, padded});
+        clock.setPaddingRelative(padded, clock.getPaddingTop(), clock.getPaddingEnd(), clock.getPaddingBottom());
+        if (clock.getCompoundDrawablesRelative()[2] instanceof StatusGlyph.Indicator indicator)
+            setIndicator(clock, indicator.glyph);
     }
 
     static boolean setIndicator(TextView clock, StatusGlyph glyph) {

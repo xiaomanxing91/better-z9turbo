@@ -15,6 +15,14 @@ final class PageMotion {
 
     static float headerAlpha(float pull, float held) { return ease(pull * 1.75f) * (1f - clamp(held)); }
 
+    static float serviceSpace(float pull, float presence) {
+        return ease(pull * 1.4f) * Math.max(0f, presence);
+    }
+
+    static float serviceReveal(float pull, float presence) {
+        return ease((pull - .12f) * 1.65f) * ease((presence - .14f) / .86f);
+    }
+
     static float spring(float fraction) {
         if (fraction >= 1f) return 1f;
         double t = fraction * .44, omega = 23, damping = .74;

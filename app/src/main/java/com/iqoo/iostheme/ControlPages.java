@@ -132,7 +132,11 @@ final class ControlPages {
         } else {
             // The native customizer hides its view *after* calling setCustomizing(false).
             panel.post(() -> {
-                if (!panel.isAttachedToWindow() || p.editScreen || p.shownEditor()) return;
+                if (!panel.isAttachedToWindow() || p.editScreen) return;
+                try { ControlCenter.refreshAfterEdit(p.grid); }
+                catch (Throwable t) { XposedBridge.log("iQOO ControlCenter: refresh after edit failed ("
+                        + t.getClass().getSimpleName() + ")"); }
+                if (p.shownEditor()) return;
                 if (!p.exiting && panel.isShown()) p.closing = false;
                 p.refreshChrome();
                 p.alignHeader();
@@ -274,14 +278,17 @@ final class ControlPages {
     private int footerVisibility = -1;
 
     private void refreshChrome() {
-        boolean enable = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownEditor() && !shownDetail()
+        boolean active = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownEditor()
                 && panel.isAttachedToWindow() && scroller != null && ControlCenter.portrait(panel);
+        boolean enable = active && !shownDetail();
         showing = enable;
         if (chrome.getVisibility() != (enable ? View.VISIBLE : View.GONE))
             chrome.setVisibility(enable ? View.VISIBLE : View.GONE);
         if (!enable) {
             resetMotion();
-            chrome.restoreHeader();
+            // Leave the source tile in place while its native detail view is open.
+            if (active) chrome.holdDetail();
+            else chrome.restoreHeader();
             if (!eligible || !ControlCenter.portrait(panel)) restoreFooter();
             return;
         }
@@ -558,6 +565,11 @@ final class ControlPages {
         final ControlButton add, power;
         final TextView serviceLabel;
         RunningService service;
+        final NativeValue pageY = new NativeValue();
+        View shiftedPage;
+        float presence;
+        boolean serviceWanted;
+        ValueAnimator serviceAnimation;
         final Rail rail;
         final int slop, actionSize, railSize, railStep;
 
@@ -570,7 +582,8 @@ final class ControlPages {
             add.setOnClickListener(v -> openEditor());
             power.setOnLongClickListener(v -> { powerMenu(); return true; });
             serviceLabel = new TextView(context);
-            serviceLabel.setText(RunningService.LABEL);
+            serviceLabel.setText(RunningService.LABEL + "\u2009\u203a");
+            serviceLabel.setContentDescription(RunningService.LABEL);
             serviceLabel.setTextColor(0xffffffff);
             serviceLabel.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
             serviceLabel.setGravity(android.view.Gravity.CENTER);
@@ -646,16 +659,54 @@ final class ControlPages {
             setOpacity(add, topAlpha); setOpacity(power, topAlpha);
             setEnabled(add, topAlpha > .9f && pull >= .99f && !exiting);
             setEnabled(power, add.isEnabled());
-            if (header != null && status.isAttachedToWindow()) header.follow(shift, topAlpha);
             boolean hasService = service != null && serviceLabel.getWidth() > 0 && service.visible();
             if (service != null) service.mirror(hasService);
-            if (hasService) {
-                move(serviceLabel, buttonShift);
-                setOpacity(serviceLabel, topAlpha);
-                setEnabled(serviceLabel, add.isEnabled());
-            }
-            int visibility = hasService && topAlpha > .001f ? VISIBLE : INVISIBLE;
+            if (!exiting) setServiceWanted(hasService);
+            float gap = dp(24) * PageMotion.serviceSpace(pull, presence);
+            if (header != null && status.isAttachedToWindow()) header.follow(shift + gap, topAlpha);
+            shiftPage(gap);
+            move(rail, gap);
+            float reveal = PageMotion.serviceReveal(pull, presence);
+            float labelAlpha = topAlpha * reveal;
+            move(serviceLabel, buttonShift - dp(8) * (1f - reveal));
+            float size = .95f + .05f * reveal;
+            serviceLabel.setScaleX(size);
+            serviceLabel.setScaleY(size);
+            setOpacity(serviceLabel, labelAlpha);
+            setEnabled(serviceLabel, hasService && add.isEnabled() && labelAlpha > .9f);
+            int visibility = labelAlpha > .001f ? VISIBLE : INVISIBLE;
             if (serviceLabel.getVisibility() != visibility) serviceLabel.setVisibility(visibility);
+        }
+
+        private void setServiceWanted(boolean wanted) {
+            if (serviceWanted == wanted) return;
+            serviceWanted = wanted;
+            if (serviceAnimation != null) serviceAnimation.cancel();
+            float from = presence, to = wanted ? 1f : 0f;
+            // Early in a pull the finger already controls the entrance. For a
+            // change while open, spring from the actual frame, even on reversal.
+            if (pull < .06f || !ValueAnimator.areAnimatorsEnabled()) {
+                presence = to;
+                return;
+            }
+            ValueAnimator motion = ValueAnimator.ofFloat(0f, 1f);
+            serviceAnimation = motion;
+            motion.setInterpolator(new LinearInterpolator());
+            motion.setDuration(wanted ? 400 : 340);
+            motion.addUpdateListener(frame -> {
+                presence = mix(from, to, PageMotion.spring(frame.getAnimatedFraction()));
+                invalidate();
+            });
+            motion.start();
+        }
+
+        private void shiftPage(float gap) {
+            View next = gap == 0 ? null : page == MUSIC ? player : scroller;
+            if (shiftedPage != next) {
+                if (shiftedPage != null) move(shiftedPage, pageY.release(shiftedPage.getTranslationY()));
+                shiftedPage = next;
+            }
+            if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
         }
 
         private float statusBaseShift(Object commonParent) {
@@ -669,9 +720,22 @@ final class ControlPages {
             return shift;
         }
 
+        private void holdDetail() {
+            if (serviceAnimation != null && serviceAnimation.isRunning()) serviceAnimation.end();
+            shiftPage(dp(24) * PageMotion.serviceSpace(pull, presence));
+            if (header != null) header.restore();
+        }
+
         void restoreHeader() {
             if (header != null) header.restore();
             if (service != null) service.restore();
+            if (serviceAnimation != null) serviceAnimation.cancel();
+            serviceAnimation = null;
+            presence = 0f;
+            serviceWanted = false;
+            shiftPage(0f);
+            move(rail, 0f);
+            serviceLabel.setEnabled(false);
             serviceLabel.setVisibility(INVISIBLE);
         }
 
@@ -744,7 +808,8 @@ final class ControlPages {
             position(add, inset, top, actionSize, actionSize);
             position(power, getWidth() - inset - actionSize, top, actionSize, actionSize);
             int labelWidth = serviceLabel.getMeasuredWidth();
-            position(serviceLabel, (getWidth() - labelWidth) / 2, top, labelWidth, actionSize);
+            int serviceCenter = Math.max(center + dp(24), dp(74));
+            position(serviceLabel, (getWidth() - labelWidth) / 2, serviceCenter - actionSize / 2, labelWidth, actionSize);
             int start = Math.max(dp(112), Math.round(getHeight() * .48f) - rail.getMeasuredHeight() / 2);
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
             placePlayer();

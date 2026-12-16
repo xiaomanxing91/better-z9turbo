@@ -12,7 +12,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v23 · 下拉电池尺寸、服务提示和定位状态修复" />
+            android:value="iQOO 状态栏 v24 · 时间与勿扰间距、音量展开动画修复" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />

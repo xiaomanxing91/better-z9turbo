@@ -10,6 +10,10 @@ final class NativeValue {
         return next;
     }
 
+    float offset(float current, float delta) {
+        return take(current, (current == applied ? system : current) + delta);
+    }
+
     float release(float current) {
         float result = current == applied ? system : current;
         applied = Float.NaN;
