@@ -8,7 +8,7 @@ import android.view.View;
 
 /** Local control-centre chrome. Its parent owns placement and input. */
 final class ControlButton extends View {
-    private final ControlSymbol symbol;
+    private ControlSymbol symbol;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private boolean circle, dimmed;
@@ -20,6 +20,10 @@ final class ControlButton extends View {
     }
 
     void setCircle(boolean value) { circle = value; invalidate(); }
+
+    void setSymbol(ControlSymbol value) {
+        if (symbol != value) { symbol = value; invalidate(); }
+    }
 
     void setDimmed(boolean value) {
         if (dimmed != value) { dimmed = value; invalidate(); }
@@ -37,6 +41,7 @@ final class ControlButton extends View {
             case ADD, POWER -> .41f;
             case HEART, MUSIC -> .48f;
             case ANTENNA -> .52f;
+            case PLAY, PAUSE, PREVIOUS, NEXT -> .43f;
             default -> .55f;
         };
         symbol.paint(c, paint, path, cx, cy, side * ratio,

@@ -111,6 +111,19 @@ public final class MainHook implements IXposedHookLoadPackage {
                             after(touch -> {
                                 if (ControlPages.keepNativeCardTouch((View) touch.thisObject)) touch.setResult(false);
                             }));
+                    hook(loader, ControlPages.WINDOW, "updateExpandedHeight", float.class,
+                            after(window -> ControlPages.pulled(window.thisObject, (float) window.args[0])));
+                    for (String endpoint : new String[]{"instantExpand", "instantCollapsed",
+                            "collapseVivoQSCenterViewWithoutAnimate", "updateQSWindowViewExpandStateIfNeed"}) {
+                        hook(loader, ControlPages.WINDOW, endpoint, after(window ->
+                                ControlPages.pulled(window.thisObject,
+                                        XposedHelpers.getFloatField(window.thisObject, "mExpandedHeight"))));
+                    }
+                    hook(loader, ControlPages.WINDOW, "onVisibilityChanged", View.class, int.class,
+                            after(window -> {
+                                if (window.args[0] == window.thisObject && (int) window.args[1] != View.VISIBLE)
+                                    ControlPages.pulled(window.thisObject, 0f);
+                            }));
                     hook(loader, ControlCenter.PANEL, "onShowQsPanelAnim", int.class,
                             after(panel -> ControlPages.visible((View) panel.thisObject, true)));
                     hook(loader, ControlCenter.PANEL, "onHideQsPanelAnim", int.class,
@@ -566,5 +579,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v19] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v20] " + message); }
 }
