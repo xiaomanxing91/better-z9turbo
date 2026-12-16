@@ -15,6 +15,12 @@ final class PageMotion {
 
     static float headerAlpha(float pull, float held) { return ease(pull * 1.75f) * (1f - clamp(held)); }
 
+    static float railAlpha(float pull, boolean exiting, float itemAlpha) {
+        // A page can hide its native media/edit tile even while the rail is interactive.
+        float reveal = ease(pull * 1.4f);
+        return exiting ? Math.min(reveal, clamp(itemAlpha)) : reveal;
+    }
+
     static float serviceSpace(float pull, float presence) {
         return ease(pull * 1.4f) * Math.max(0f, presence);
     }

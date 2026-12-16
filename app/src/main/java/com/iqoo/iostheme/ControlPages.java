@@ -2,7 +2,6 @@ package com.iqoo.iostheme;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.view.MotionEvent;
 import android.view.View;
@@ -644,7 +643,7 @@ final class ControlPages {
             alpha = PageMotion.clamp(alpha);
             // Navigation is not part of the outgoing page. Once open, its alpha
             // does not depend on any of the cards touched by the current page change.
-            float railAlpha = pull == 1f && !exiting ? 1f : Math.min(alpha, PageMotion.ease(pull * 1.4f));
+            float railAlpha = PageMotion.railAlpha(pull, exiting, alpha);
             setOpacity(rail, railAlpha);
             if (player != null && page == MUSIC) setOpacity(player, railAlpha);
 
@@ -751,11 +750,6 @@ final class ControlPages {
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (exiting || pull < .99f)) return false;
             return super.dispatchTouchEvent(event);
-        }
-
-        @Override protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-            if ((child == add || child == power || child == rail) && child.getAlpha() <= .001f) return false;
-            return super.drawChild(canvas, child, drawingTime);
         }
 
         void sync() {

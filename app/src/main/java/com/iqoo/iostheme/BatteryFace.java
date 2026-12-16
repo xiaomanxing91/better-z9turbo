@@ -29,7 +29,7 @@ final class BatteryFace {
         terminal.close();
     }
 
-    static void buildBolt(Path bolt) {
+    private static void buildBolt(Path bolt) {
         // Match the supplied Apple battery bolt: a rounded upper tip, broad
         // horizontal shoulder, and a long lower tip with a soft point.
         bolt.moveTo(3.47f, .24f);
@@ -47,6 +47,11 @@ final class BatteryFace {
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
               boolean saver, int tint) {
+        draw(c, width, height, level, charging, fastCharging, saver, tint, true);
+    }
+
+    void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
+              boolean saver, int tint, boolean insideNumber) {
         int save = c.save();
         try {
             float unit = Math.min(width / 27f, height / 13f);
@@ -75,6 +80,11 @@ final class BatteryFace {
             c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.1f, 4.1f, paint);
             c.restoreToCount(clip);
 
+            if (!insideNumber) {
+                if (fastCharging) drawBolt(c, (24.55f - 5.05f) * .5f, tint);
+                return;
+            }
+
             // Measure at a large size to avoid rounding a one-pixel gap away.
             String text = Integer.toString(level);
             paint.setColor(foreground);
@@ -92,13 +102,13 @@ final class BatteryFace {
             c.scale(scale * unit / horizontal, scale);
             c.drawText(text, -ink.left, -ink.exactCenterY(), paint);
             c.restoreToCount(label);
-            if (fastCharging) {
-                boltPaint.setColor(tint);
-                int boltSave = c.save();
-                c.translate(left + textWidth + gap, 2.72f);
-                c.drawPath(bolt, boltPaint);
-                c.restoreToCount(boltSave);
-            }
+            if (fastCharging) drawBolt(c, left + textWidth + gap, tint);
         } finally { c.restoreToCount(save); }
+    }
+
+    private void drawBolt(Canvas c, float left, int tint) {
+        boltPaint.setColor(tint);
+        c.translate(left, 2.72f);
+        c.drawPath(bolt, boltPaint);
     }
 }

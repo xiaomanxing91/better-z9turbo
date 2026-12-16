@@ -67,6 +67,10 @@ public final class PageMotionCheck {
         check(PageMotion.headerAlpha(0, 0) == 0 && PageMotion.headerAlpha(1, 0) == 1, "header endpoints");
         near(PageMotion.serviceSpace(1, 1), 1, "open service spacing");
         near(PageMotion.serviceReveal(1, 1), 1, "open service label");
+        near(PageMotion.railAlpha(.99f, false, 0f), 1f, "hidden media hid interactive navigation");
+        near(PageMotion.railAlpha(1f, true, 0f), 0f, "rail outlived exit");
+        near(PageMotion.railAlpha(.995f, false, .1f), 1f, "rail stayed dim after reversing exit");
+        near(PageMotion.railAlpha(0f, false, 1f), 0f, "rail visible on closed panel");
         check(PageMotion.headerAlpha(.3f, 0) > .25f, "late header");
         for (int factor : new int[]{1, 2, 3, 4}) {
             for (int i = 0; i < 3; i++) {
