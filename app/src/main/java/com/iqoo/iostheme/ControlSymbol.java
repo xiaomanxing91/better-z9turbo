@@ -8,7 +8,23 @@ import android.graphics.Path;
 enum ControlSymbol {
     WIFI, AIRPLANE, CELLULAR, BLUETOOTH, SHARE, HOTSPOT, LOCATION, ROTATE,
     VIBRATE, BELL, FLASHLIGHT, RECORD, CALCULATOR, SCANNER, CAMERA, DARK, BATTERY,
-    PLAY, PAUSE, PREVIOUS, NEXT, AIRPLAY, SUN, SPEAKER, MUTE, TIMER, ADD, EDIT;
+    PLAY, PAUSE, PREVIOUS, NEXT, AIRPLAY, SUN, SPEAKER, MUTE, TIMER, ADD, EDIT,
+    POWER, HEART, MUSIC, ANTENNA, MORE;
+
+    int activeInk() {
+        return switch (this) {
+            case ROTATE, BELL, RECORD -> 0xffff3b46;
+            default -> 0xff09090b;
+        };
+    }
+
+    boolean whiteWhenOn() {
+        return switch (this) {
+            case AIRPLANE, CELLULAR, BLUETOOTH, HOTSPOT, LOCATION, ROTATE, VIBRATE, BELL,
+                    FLASHLIGHT, RECORD, DARK, BATTERY -> true;
+            default -> false;
+        };
+    }
 
     static ControlSymbol forSpec(String spec) {
         if (spec == null) return null;
@@ -56,13 +72,45 @@ enum ControlSymbol {
 
             switch (this) {
                 case WIFI -> {
-                    stroke(p, 3.25f);
-                    c.drawArc(-2.8f, 5.1f, 26.8f, 34.7f, 226, 88, false, p);
-                    c.drawArc(2.3f, 10.2f, 21.7f, 29.6f, 227, 86, false, p);
+                    stroke(p, 3.2f);
+                    c.drawArc(-1.6f, 4.6f, 25.6f, 31.8f, 226, 88, false, p);
+                    c.drawArc(3.9f, 10.1f, 20.1f, 26.3f, 228, 84, false, p);
                     p.setStyle(Paint.Style.FILL);
-                    path.moveTo(8.8f, 18.2f);
-                    path.quadTo(12, 15.2f, 15.2f, 18.2f);
-                    path.lineTo(12.65f, 21.1f); path.quadTo(12, 21.8f, 11.35f, 21.1f); path.close();
+                    path.moveTo(8.85f, 17.15f);
+                    path.quadTo(12, 14, 15.15f, 17.15f);
+                    path.lineTo(12.6f, 20.05f); path.quadTo(12, 20.8f, 11.4f, 20.05f); path.close();
+                }
+                case POWER -> {
+                    stroke(p, 2.55f);
+                    c.drawArc(2.7f, 3.35f, 21.3f, 21.95f, -52, 284, false, p);
+                    c.drawLine(12, 1.9f, 12, 11.4f, p);
+                }
+                case HEART -> {
+                    path.moveTo(12, 21.5f);
+                    path.cubicTo(10, 20, 1, 14.1f, 1, 8.5f);
+                    path.cubicTo(1, 2.8f, 8, .65f, 12, 5.7f);
+                    path.cubicTo(16, .65f, 23, 2.8f, 23, 8.5f);
+                    path.cubicTo(23, 14.1f, 14, 20, 12, 21.5f);
+                }
+                case MUSIC -> {
+                    path.moveTo(6.4f, 5); path.quadTo(6.4f, 4, 7.4f, 3.8f);
+                    path.lineTo(19.6f, 1.5f); path.quadTo(21, 1.3f, 21, 2.7f);
+                    path.lineTo(21, 16.6f); path.lineTo(19.1f, 16.6f); path.lineTo(19.1f, 6.2f);
+                    path.lineTo(8.25f, 8.3f); path.lineTo(8.25f, 19.1f); path.lineTo(6.4f, 19.1f); path.close();
+                    c.drawOval(1.2f, 16.3f, 8.25f, 22.1f, p);
+                    c.drawOval(13.95f, 13.85f, 21, 19.65f, p);
+                }
+                case ANTENNA -> {
+                    c.drawCircle(12, 9.8f, 2.05f, p);
+                    stroke(p, 1.95f);
+                    c.drawLine(12, 10, 12, 21.5f, p);
+                    for (float r = 5.6f; r < 11; r += 4.55f) {
+                        c.drawArc(12-r, 10-r, 12+r, 10+r, -42, 84, false, p);
+                        c.drawArc(12-r, 10-r, 12+r, 10+r, 138, 84, false, p);
+                    }
+                }
+                case MORE -> {
+                    for (int x = 4; x <= 20; x += 8) c.drawCircle(x, 12, 2.1f, p);
                 }
                 case CELLULAR -> {
                     for (int i = 0; i < 4; i++) {

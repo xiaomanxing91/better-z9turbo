@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -93,8 +94,29 @@ public final class MainHook implements IXposedHookLoadPackage {
                     hook(loader, ControlCenter.ICON_VIEW, "setIcon", ImageView.class, ControlCenter.STATE,
                             boolean.class, after(icon -> ControlCenter.cacheTileIcon((View) icon.thisObject,
                                     (ImageView) icon.args[0], icon.args[1])));
-                    hook(loader, ControlCenter.HEADER, "onFinishInflate",
-                            after(header -> ControlCenter.bindHeader((View) header.thisObject)));
+                    hook(loader, ControlCenter.TILE, "getCircleColorFromParams", ControlCenter.TILE_PARAMS,
+                            after(color -> {
+                                if (ControlCenter.whiteCircle((View) color.thisObject, color.args[0]))
+                                    color.setResult(Color.WHITE);
+                            }));
+                    hook(loader, ControlCenter.PANEL, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                if (ControlPages.handleTouch((View) p.thisObject, (MotionEvent) p.args[0]))
+                                    p.setResult(true);
+                            } catch (Throwable t) { failed("control center input", t); }
+                        }
+                    });
+                    hook(loader, ControlPages.SCROLLER, "onInterceptTouchEvent", MotionEvent.class,
+                            after(touch -> {
+                                if (ControlPages.keepNativeCardTouch((View) touch.thisObject)) touch.setResult(false);
+                            }));
+                    hook(loader, ControlCenter.PANEL, "onShowQsPanelAnim", int.class,
+                            after(panel -> ControlPages.visible((View) panel.thisObject, true)));
+                    hook(loader, ControlCenter.PANEL, "onHideQsPanelAnim", int.class,
+                            after(panel -> ControlPages.visible((View) panel.thisObject, false)));
+                    hook(loader, ControlCenter.LAYOUT, "setIsCustomizing", boolean.class,
+                            after(layout -> ControlPages.editing((View) layout.thisObject, (boolean) layout.args[0])));
                     hook(loader, ControlCenter.LAYOUT, "onLayout", boolean.class, int.class, int.class,
                             int.class, int.class, after(layout -> {
                                 String change = ControlCenter.apply((ViewGroup) layout.thisObject);
@@ -526,5 +548,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v17] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v18] " + message); }
 }

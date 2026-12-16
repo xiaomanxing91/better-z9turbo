@@ -13,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.RelativeLayout;
+import android.widget.TextView;
 
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -29,9 +30,10 @@ final class ControlCenter {
     static final String LAYOUT = QS + "VivoSuperQSTileLayout";
     static final String ICON_VIEW = PLUGIN + ".android.systemui.qs.tileimpl.VivoQSIconViewImpl";
     static final String STATE = "com.android.systemui.plugins.qs.QSTile$State";
-    static final String HEADER = QS + "view.VivoSuperQSHeader";
+    static final String PANEL = QS + "VivoSuperQSPanel";
     private static final String SLASH = PLUGIN + ".android.systemui.qs.tileimpl.SlashImageView";
-    private static final String TILE = BASE + "qs.tileimpl.VivoSuperQSTileViewImpl";
+    static final String TILE = BASE + "qs.tileimpl.VivoSuperQSTileViewImpl";
+    static final String TILE_PARAMS = TILE + "$SuperQSTileViewParams";
     private static final String CONNECT_GROUP = QS + "view.VivoSuperQSConnectGroupViewImpl";
     private static final String RING_GROUP = QS + "view.VivoSuperQSRingVibrateViewImpl";
     private static final String FIXED = QS + "VivoSuperQSFixTileLayout";
@@ -40,7 +42,6 @@ final class ControlCenter {
     static final int ICON = 0x1f00a013;
     private static final int LIVE = 0x1f00a014;
     private static final int RING = 0x1f00a015;
-    private static final int TOP = 0x1f00a016;
 
     static String apply(ViewGroup grid) {
         boolean live = grid.getWidth() > 0 && liveGrid(grid);
@@ -52,22 +53,18 @@ final class ControlCenter {
         String type = grid.getClass().getName();
         if (FIXED.equals(type)) {
             View connection = direct(grid, CONNECT_GROUP);
+            ConnectionCard panel = null;
             boolean connected = false;
             if (connection instanceof ViewGroup card && child(card, "root_view") instanceof RelativeLayout root) {
                 if (live && root.getTag(CONNECTION) == null) {
                     root.setTag(CONNECTION, new ConnectionCard(root, card, grid));
                 }
                 connected = arrangeConnections(root);
+                if (root.getTag(CONNECTION) instanceof ConnectionCard existing) panel = existing;
             }
             arrangeRing(grid, live);
-            if (grid.getParent() instanceof View scroll && scroll.getParent() instanceof View scroller
-                    && scroller.getParent() instanceof View outer && outer.getParent() instanceof View container) {
-                View header = child(container, "qs_header");
-                if (header != null && HEADER.equals(header.getClass().getName())) {
-                    bindHeader(header);
-                    if (header.getTag(TOP) instanceof HeaderActions row) row.apply(live);
-                }
-            }
+            View media = child(grid, "mix_music_container");
+            ControlPages.bind(grid, live, panel, media);
             if (!live) return null;
             markMedia(grid);
             boolean arranged = sliders(grid);
@@ -92,7 +89,7 @@ final class ControlCenter {
         return false;
     }
 
-    private static boolean liveGrid(View grid) {
+    static boolean liveGrid(View grid) {
         if (!(grid.getParent() instanceof View parent)
                 || !(QS + "VivoSuperQSPanelScrollContainer").equals(parent.getClass().getName())
                 || !portrait(grid)) return false;
@@ -102,12 +99,12 @@ final class ControlCenter {
                 && !XposedHelpers.getBooleanField(grid, "mIsCustomizing");
     }
 
-    private static boolean portrait(View view) {
+    static boolean portrait(View view) {
         return view.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR
                 && view.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
     }
 
-    private static View child(View root, String name) {
+    static View child(View root, String name) {
         int id = root.getResources().getIdentifier(name, "id", PLUGIN);
         return id == 0 ? null : root.findViewById(id);
     }
@@ -153,15 +150,16 @@ final class ControlCenter {
         if (!(image.getTag(ICON) instanceof TileIcon icon) || icon.state == 0 || image.getDrawable() == null)
             return false;
         View view = image;
-        boolean inGrid = false;
+        boolean inGrid = false, whiteTile = false;
         ConnectionCard conn = null;
         for (int i = 0; i < 18 && view != null; i++) {
             if (view.getTag(CONNECTION) instanceof ConnectionCard panel) conn = panel;
-            if (view.getTag(LIVE) == Boolean.TRUE) { inGrid = true; break; }
-            if (view.getTag(TOP) instanceof HeaderActions actions) {
-                inGrid = actions.active;
+            if (view.getTag(LIVE) == Boolean.TRUE) {
+                inGrid = true;
+                whiteTile |= CUSTOM.equals(view.getClass().getName());
                 break;
             }
+            if (RING_GROUP.equals(view.getClass().getName())) whiteTile = true;
             view = view.getParent() instanceof View parent ? parent : null;
         }
         if (!inGrid || !portrait(image) || (conn != null && !conn.arranged)) return false;
@@ -174,6 +172,7 @@ final class ControlCenter {
         }
         ColorStateList tint = image.getImageTintList();
         int color = tint == null ? Color.WHITE : tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
+        if (whiteTile && icon.state == 2 && !icon.fixed && symbol.whiteWhenOn()) color = symbol.activeInk();
         int alpha = Color.alpha(color) * image.getImageAlpha() / 255;
         int edge = Math.min(image.getWidth(), image.getHeight());
         float ratio = switch (symbol) {
@@ -184,9 +183,41 @@ final class ControlCenter {
             default -> conn != null && !icon.fixed ? (edge < conn.d * .8f ? .74f : .44f) : .53f;
         };
         if (edge <= 0 || alpha == 0) return false;
-        symbol.paint(canvas, paint, path, image.getWidth() * .5f, image.getHeight() * .5f,
+        float cx = image.getWidth() * .5f, cy = image.getHeight() * .5f;
+        if (symbol == ControlSymbol.WIFI && conn != null && conn.wifiFrame != null) {
+            float left = 0, top = 0;
+            View current = image;
+            while (current != conn.wifiFrame && current.getParent() instanceof View parent) {
+                left += current.getX() - parent.getScrollX();
+                top += current.getY() - parent.getScrollY();
+                current = parent;
+            }
+            if (current == conn.wifiFrame) {
+                cx = current.getWidth() * .5f - left;
+                cy = current.getHeight() * .5f - top;
+            }
+        }
+        symbol.paint(canvas, paint, path, cx, cy,
                 edge * ratio, (color & 0xffffff) | alpha << 24, icon.state == 2);
         return true;
+    }
+
+    static boolean whiteCircle(View tile, Object params) {
+        if (!TILE.equals(tile.getClass().getName()) || !portrait(tile)) return false;
+        View current = tile;
+        boolean ring = false, themed = false;
+        for (int i = 0; i < 10 && current.getParent() instanceof View parent; i++) {
+            current = parent;
+            String type = current.getClass().getName();
+            if (RING_GROUP.equals(type)) ring = true;
+            if (CUSTOM.equals(type) || FIXED.equals(type)) {
+                themed = (ring || CUSTOM.equals(type)) && liveGrid(current);
+                break;
+            }
+        }
+        if (!themed || XposedHelpers.getIntField(params, "mTileState") != 2) return false;
+        ControlSymbol symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(params, "mSpec"));
+        return symbol != null && symbol.whiteWhenOn();
     }
 
     private static ControlSymbol playState(ImageView image) {
@@ -220,8 +251,8 @@ final class ControlCenter {
         if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true)); image.invalidate(); }
     }
 
-    private static final class ConnectionCard {
-        private static final String[] SPECS = {"vivo_share", "bluetooth", "hotspot", "location"};
+    static final class ConnectionCard {
+        private static final String[] SPECS = {"vivo_share", "bluetooth", "hotspot"};
         final RelativeLayout root;
         final ViewGroup card, grid;
         final FrameLayout[] extras = new FrameLayout[SPECS.length];
@@ -229,6 +260,10 @@ final class ControlCenter {
         ViewGroup wifi, data, plane, bottom;
         View wifiTile, wifiFrame, dataFrame, planeFrame, divider;
         View wifiLabel, dataLabel, planeLabel;
+        ControlPages pages;
+        ControlButton more;
+        View smallEntry;
+        boolean expanded;
         boolean extrasScheduled, arranged, failed;
         int d;
 
@@ -253,25 +288,42 @@ final class ControlCenter {
                 root.post(this::addNativeButtons);
             }
             int left = positions.left(), right = positions.right(), lower = positions.lower(), upper = positions.upper();
+            var open = ConnectionGeometry.expanded(w, root.getHeight());
             int insetX = 0, insetY = 0;
             for (View v = wifiFrame; v != wifiTile; v = (View) v.getParent()) {
                 insetX += v.getLeft(); insetY += v.getTop();
             }
-            edits.bounds(wifi, left, lower, d, d);
+            edits.bounds(wifi, expanded ? open.x(2) : left, expanded ? open.y(2) : lower, d, d);
+            edits.scale(wifi, expanded ? (float) open.side() / d : 1f);
             // Clip the row at the circle; do not resize the original clickable tile.
             edits.bounds(wifiTile, -insetX, -insetY, wifiTile.getMeasuredWidth(), wifiTile.getMeasuredHeight());
             int bx = bottom.getLeft(), by = bottom.getTop();
-            edits.bounds(plane, left - bx, upper - by, d, d);
+            edits.bounds(plane, (expanded ? open.x(0) : left) - bx, (expanded ? open.y(0) : upper) - by, d, d);
+            edits.scale(plane, expanded ? (float) open.side() / d : 1f);
             edits.center(planeFrame, d);
             edits.center(dataFrame, d);
-            boolean small = usable(extras[1]) || usable(extras[2]) || usable(extras[3]);
             int mini = positions.small();
-            edits.bounds(data, right - bx, lower - by, d, d);
-            edits.scale(data, small ? (float) mini / d : 1f);
-            place(0, right - bx, upper - by, d);
-            place(1, positions.farSmall() - bx, lower - by, mini);
-            place(2, right - bx, positions.lowerSmall() - by, mini);
-            place(3, positions.farSmall() - bx, positions.lowerSmall() - by, mini);
+            edits.bounds(data, (expanded ? open.x(3) : right) - bx, (expanded ? open.y(3) : lower) - by, d, d);
+            edits.scale(data, (float) (expanded ? open.side() : mini) / d);
+            if (expanded) {
+                place(0, open.x(1) - bx, open.y(1) - by, open.side());
+                place(1, open.x(4) - bx, open.y(4) - by, open.side());
+                place(2, open.x(5) - bx, open.y(5) - by, open.side());
+            } else {
+                place(0, right - bx, upper - by, d);
+                place(1, positions.farSmall() - bx, lower - by, mini);
+                place(2, right - bx, positions.lowerSmall() - by, mini);
+            }
+            if (more != null && smallEntry != null) {
+                edits.bounds(more, positions.farSmall() - bx, positions.lowerSmall() - by, mini, mini);
+                edits.bounds(smallEntry, right - bx, lower - by, d, d);
+                more.setVisibility(expanded ? View.INVISIBLE : View.VISIBLE);
+                smallEntry.setVisibility(expanded ? View.INVISIBLE : View.VISIBLE);
+                // In the compact state accessibility also resolves the four circles as one entry.
+                for (View v : new View[]{data, extras[1], extras[2]}) if (v != null)
+                    edits.accessibility(v, expanded ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
             edits.quiet(wifiLabel); edits.quiet(dataLabel); edits.quiet(planeLabel); edits.quiet(divider);
             if (!arranged) root.invalidate();
             arranged = true;
@@ -283,7 +335,8 @@ final class ControlCenter {
                     || !(child(b, "cellular_container") instanceof FrameLayout c)
                     || !(child(b, "offline_container") instanceof FrameLayout a)
                     || w.getChildCount() != 1 || c.getChildCount() != 1 || a.getChildCount() != 1) return false;
-            if (wifiTile == w.getChildAt(0) && dataFrame != null && planeFrame != null
+            if (wifiTile == w.getChildAt(0) && wifiFrame != null && wifiFrame.isAttachedToWindow()
+                    && dataFrame != null && planeFrame != null
                     && dataFrame.isAttachedToWindow() && planeFrame.isAttachedToWindow()) return true;
             if (arranged) reset();
             wifi = w; bottom = b; data = c; plane = a;
@@ -311,7 +364,34 @@ final class ControlCenter {
             int size = tile.getMeasuredWidth();
             edits.bounds(frame, left, top, size, size);
             edits.scale(frame, (float) side / size);
+            hideTileLabels(tile);
             frame.setVisibility(View.VISIBLE);
+        }
+
+        private void hideTileLabels(View tile) {
+            if (tile instanceof TextView text) {
+                edits.quiet(text);
+                edits.accessibility(text, View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            } else if (tile instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) hideTileLabels(group.getChildAt(i));
+            }
+        }
+
+        boolean ready() { return arranged && smallEntry != null; }
+
+        void expand(boolean open) {
+            if (expanded != open) {
+                expanded = open;
+                arrangeConnections(root);
+            }
+        }
+
+        boolean hitsOpenButton(float x, float y) {
+            if (!expanded) return false;
+            if (ControlPages.hitCircle(wifi, x, y) || ControlPages.hitCircle(plane, x, y)
+                    || ControlPages.hitCircle(data, x, y)) return true;
+            for (FrameLayout frame : extras) if (usable(frame) && ControlPages.hitCircle(frame, x, y)) return true;
+            return false;
         }
 
         private void addNativeButtons() {
@@ -324,7 +404,25 @@ final class ControlCenter {
                 catch (Throwable t) { XposedBridge.log("iQOO ControlCenter: omitted " + SPECS[i] + " ("
                         + t.getClass().getSimpleName() + ")"); }
             }
-            root.requestLayout();
+            try {
+                // Added last so touches and long presses can never reach the compact switches.
+                more = new ControlButton(root.getContext(), ControlSymbol.MORE);
+                more.setCircle(true);
+                more.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                more.setVisibility(View.INVISIBLE);
+                bottom.addView(more, new FrameLayout.LayoutParams(1, 1));
+                smallEntry = new View(root.getContext());
+                smallEntry.setContentDescription("展开连接控制");
+                smallEntry.setFocusable(true);
+                smallEntry.setVisibility(View.INVISIBLE);
+                smallEntry.setOnClickListener(v -> { if (pages != null) pages.select(ControlPages.CONNECTIONS, true); });
+                bottom.addView(smallEntry, new FrameLayout.LayoutParams(1, 1));
+                root.requestLayout();
+            } catch (RuntimeException e) {
+                failed = true;
+                reset();
+                XposedBridge.log("iQOO ControlCenter: expand entry unavailable (" + e.getClass().getSimpleName() + ")");
+            }
         }
 
         private FrameLayout addNativeButton(String spec) {
@@ -358,7 +456,10 @@ final class ControlCenter {
         void reset() {
             if (!arranged && edits.empty()) return;
             arranged = false;
+            expanded = false;
             for (FrameLayout frame : extras) if (frame != null) frame.setVisibility(View.INVISIBLE);
+            if (more != null) more.setVisibility(View.INVISIBLE);
+            if (smallEntry != null) smallEntry.setVisibility(View.INVISIBLE);
             edits.restore();
             root.requestLayout();
         }
@@ -369,8 +470,11 @@ final class ControlCenter {
         final IdentityHashMap<View, Rect> original = new IdentityHashMap<>(), written = new IdentityHashMap<>();
         final IdentityHashMap<View, float[]> offsets = new IdentityHashMap<>(), scales = new IdentityHashMap<>();
         final IdentityHashMap<View, Float> alphas = new IdentityHashMap<>();
+        final IdentityHashMap<View, Integer> accessibility = new IdentityHashMap<>();
 
-        boolean empty() { return original.isEmpty() && offsets.isEmpty() && scales.isEmpty() && alphas.isEmpty(); }
+        boolean empty() {
+            return original.isEmpty() && offsets.isEmpty() && scales.isEmpty() && alphas.isEmpty() && accessibility.isEmpty();
+        }
 
         void bounds(View view, int x, int y, int w, int h) {
             if (view.getLeft() == x && view.getTop() == y && view.getWidth() == w && view.getHeight() == h) return;
@@ -407,6 +511,12 @@ final class ControlCenter {
             view.setAlpha(0f);
         }
 
+        void accessibility(View view, int value) {
+            if (view.getImportantForAccessibility() == value) return;
+            accessibility.putIfAbsent(view, view.getImportantForAccessibility());
+            view.setImportantForAccessibility(value);
+        }
+
         void restore() {
             original.forEach((view, rect) -> {
                 Rect last = written.get(view);
@@ -420,7 +530,9 @@ final class ControlCenter {
                 else { view.setPivotX(value[2]); view.setPivotY(value[3]); }
             });
             alphas.forEach(View::setAlpha);
+            accessibility.forEach(View::setImportantForAccessibility);
             original.clear(); written.clear(); offsets.clear(); scales.clear(); alphas.clear();
+            accessibility.clear();
         }
 
         private static boolean matches(Rect rect, View view) {
@@ -453,51 +565,6 @@ final class ControlCenter {
         edits.offset(b, -b.getLeft(), -b.getTop());
         edits.scale(a, (float) side / a.getWidth());
         edits.scale(b, (float) side / b.getWidth());
-    }
-
-    static void bindHeader(View header) {
-        if (header == null || header.getTag(TOP) != null || !HEADER.equals(header.getClass().getName())) return;
-        View actions = child(header, "qs_footer_actions_container");
-        if (!(actions instanceof ViewGroup group) || !(child(group, "vivo_icon_edit") instanceof ImageView edit)
-                || !(child(group, "vivo_icon_setting") instanceof ImageView settings)) return;
-        HeaderActions row = new HeaderActions(group, edit, settings);
-        header.setTag(TOP, row);
-        markIcon(edit, ControlSymbol.ADD);
-        group.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> row.apply(row.portraitPanel));
-    }
-
-    private static final class HeaderActions {
-        final ViewGroup group;
-        final ImageView edit, settings;
-        final LayoutEdits edits = new LayoutEdits();
-        boolean active, portraitPanel;
-
-        HeaderActions(ViewGroup group, ImageView edit, ImageView settings) {
-            this.group = group; this.edit = edit; this.settings = settings;
-        }
-
-        void apply(boolean live) {
-            portraitPanel = live;
-            try {
-                int visible = 0;
-                for (int i = 0; i < group.getChildCount(); i++)
-                    if (group.getChildAt(i).getVisibility() == View.VISIBLE) visible++;
-                if (live && visible == 2 && portrait(group) && edit.getVisibility() == View.VISIBLE
-                        && settings.getVisibility() == View.VISIBLE && edit.getWidth() > 0
-                        && group.getParent() instanceof View parent && parent.getWidth() > edit.getWidth() * 5) {
-                    // Enlarge the input parent too, so the edit button remains tappable at the left.
-                    int w = parent.getWidth();
-                    edits.bounds(group, 0, group.getTop(), w, group.getHeight());
-                    edits.bounds(edit, 0, edit.getTop(), edit.getWidth(), edit.getHeight());
-                    edits.bounds(settings, w - settings.getWidth(), settings.getTop(), settings.getWidth(), settings.getHeight());
-                    active = true;
-                } else if (active || !edits.empty()) {
-                    active = false;
-                    edits.restore();
-                }
-                edit.invalidate();
-            } catch (Throwable ignored) { active = false; edits.restore(); }
-        }
     }
 
     private static boolean named(View view, String name) {

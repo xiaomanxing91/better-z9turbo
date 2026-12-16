@@ -14,4 +14,16 @@ record ConnectionGeometry(int left, int right, int upper, int lower, int large, 
 
     int farSmall() { return right + large - small; }
     int lowerSmall() { return lower + large - small; }
+
+    /** Two rows of three, in the unscaled native card. */
+    record Expanded(int left, int top, int step, int side) {
+        int x(int index) { return left + index % 3 * step; }
+        int y(int index) { return top + index / 3 * step; }
+    }
+
+    static Expanded expanded(int width, int height) {
+        int side = Math.round(width * .218f), gap = Math.round(width * .058f);
+        return new Expanded((width - 3 * side - 2 * gap) / 2,
+                (height - 2 * side - gap) / 2, side + gap, side);
+    }
 }

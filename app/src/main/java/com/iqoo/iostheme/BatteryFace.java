@@ -10,6 +10,7 @@ import android.os.Build;
 
 /** Shared by the status bars and the in-app sample strip. */
 final class BatteryFace {
+    private static final int SAVER_YELLOW = 0xffffd60a;
     // PD2352M charging slot at 560 dpi. Keep the same frame for every drawable.
     static int slotWidth(float density) { return Math.round(103f * density / 3.5f); }
     static int slotHeight(float density) { return Math.round(42f * density / 3.5f); }
@@ -35,8 +36,8 @@ final class BatteryFace {
         bolt.lineTo(.32f, 4.43f);
         bolt.cubicTo(-.02f, 4.43f, -.12f, 4.12f, .22f, 3.76f);
         bolt.close();
-        terminal.moveTo(25.58f, 4.52f);
-        terminal.cubicTo(27.36f, 5.04f, 27.36f, 7.96f, 25.58f, 8.48f);
+        terminal.moveTo(25.28f, 4.25f);
+        terminal.cubicTo(27.43f, 4.82f, 27.43f, 8.18f, 25.28f, 8.75f);
         terminal.close();
     }
 
@@ -45,31 +46,34 @@ final class BatteryFace {
         int save = c.save();
         try {
             float unit = Math.min(width / 27f, height / 13f);
-            float horizontal = Math.min(width / 27f, unit * 1.1f);
+            float horizontal = unit;
             c.translate((width - 27 * horizontal) / 2f, (height - 13 * unit) / 2f);
             c.scale(horizontal, unit);
             boolean lightInk = Color.luminance(tint) > .18f;
-            boolean low = !charging && !saver && level <= 20;
-            // Switch the backing colors, never the clock-colored percentage or bolt.
+            boolean saving = !charging && saver;
+            boolean low = !charging && !saving && level <= 20;
+            boolean normal = !charging && !saving && !low;
+            int foreground = saving || normal && lightInk ? 0xff171719 : normal ? 0xffffffff : tint;
             int fill;
             if (charging) fill = lightInk ? 0xff11964a : 0xff30d158;
-            else if (saver) fill = lightInk ? 0xffad7600 : 0xffffcc00;
+            else if (saving) fill = SAVER_YELLOW;
             else if (low) fill = lightInk ? 0xffd83132 : 0xffff6258;
-            else fill = lightInk ? 0xff525963 : 0xffd5d9e0;
+            else fill = lightInk ? 0xffffffff : 0xff121214;
             paint.setColor(tint);
             paint.setAlpha(Color.alpha(tint) * 55 / 100);
             c.drawPath(terminal, paint);
-            paint.setColor(lightInk ? 0xab28313c : 0xabffffff);
-            c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.95f, 4.95f, paint);
+            paint.setColor(saving ? 0xffa4a4a6 : normal ? (lightInk ? 0xe5a4a4a6 : 0xe55a5a5c)
+                    : (lightInk ? 0xab28313c : 0xabffffff));
+            c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.1f, 4.1f, paint);
             int clip = c.save();
             c.clipRect(0, 0, 24.55f * level / 100f, 13);
             paint.setColor(fill);
-            c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.95f, 4.95f, paint);
+            c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.1f, 4.1f, paint);
             c.restoreToCount(clip);
 
             // Measure at a large size to avoid rounding a one-pixel gap away.
             String text = Integer.toString(level);
-            paint.setColor(tint);
+            paint.setColor(foreground);
             paint.setTypeface(digits);
             paint.setTextSize(100f);
             paint.getTextBounds(text, 0, text.length(), ink);
