@@ -19,7 +19,10 @@ final class ControlHeader {
     private final View sim1, sim2;
     private final NativeProperty slide, opacity, fade, placeholder;
     private final Row primary, secondary;
-    private final RunningService service;
+    private View batteryIcon;
+    private int originalMeterWidth, assignedMeterWidth;
+    private boolean resizePending;
+    private final View.OnLayoutChangeListener batteryLayout = (v,l,t,r,b,ol,ot,or,ob) -> checkBattery();
     private int cardTop, dataSlot;
 
     // The native drag and the spring both interpolate towards this same resting Y.
@@ -45,6 +48,7 @@ final class ControlHeader {
                 dataSlot = SubscriptionManager.getSlotIndex(SubscriptionManager.getDefaultDataSubscriptionId());
             } catch (RuntimeException ignored) { dataSlot = -1; }
         }
+        sizePanelBattery();
         align();
     }
 
@@ -82,7 +86,6 @@ final class ControlHeader {
         secondary = new Row(second);
         sim1 = find(root, "mobile_group_1");
         sim2 = find(root, "mobile_group_2");
-        service = RunningService.bind(privacy, root);
     }
 
     private void install() {
@@ -105,10 +108,64 @@ final class ControlHeader {
         for (View view : new View[]{root, first, second, firstNet, secondNet, meter, rightIcons,
                 extras, extraIcons, wireless, sim1, sim2, privacy})
             if (view != null) view.addOnLayoutChangeListener(layout);
+        meter.addOnLayoutChangeListener(batteryLayout);
+        sizePanelBattery();
         align();
     }
 
-    void follow(float offset, float alpha, float buttonCenter) {
+    // Native style changes may replace the battery view or reapply the 103px home
+    // slot. Reserve space for the label and outline on both levels of the layout.
+    private void sizePanelBattery() {
+        if (!(meter instanceof ViewGroup group)) return;
+        View icon = null;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (MainHook.BATTERY.equals(child.getClass().getName())) { icon = child; break; }
+        }
+        if (batteryIcon != icon) {
+            if (batteryIcon != null) batteryIcon.removeOnLayoutChangeListener(batteryLayout);
+            batteryIcon = icon;
+            if (icon != null) icon.addOnLayoutChangeListener(batteryLayout);
+        }
+        ViewGroup.LayoutParams outer = meter.getLayoutParams();
+        if (outer == null) return;
+        if (icon == null || !ControlCenter.portrait(root)) {
+            if (assignedMeterWidth > 0 && outer.width == assignedMeterWidth) {
+                outer.width = originalMeterWidth;
+                meter.setLayoutParams(outer);
+            }
+            assignedMeterWidth = 0;
+            return;
+        }
+        float density = root.getResources().getDisplayMetrics().density;
+        int width = PanelBattery.width(density), height = PanelBattery.height(density);
+        ViewGroup.LayoutParams inner = icon.getLayoutParams();
+        if (inner == null) return;
+        int needed = width + meter.getPaddingLeft() + meter.getPaddingRight();
+        if (inner instanceof ViewGroup.MarginLayoutParams margins) needed += margins.leftMargin + margins.rightMargin;
+        if (outer.width != needed) {
+            if (assignedMeterWidth == 0 || outer.width != assignedMeterWidth) originalMeterWidth = outer.width;
+            assignedMeterWidth = needed;
+            outer.width = needed;
+            meter.setLayoutParams(outer);
+        }
+        if (inner.width != width || inner.height != height) {
+            inner.width = width;
+            inner.height = height;
+            icon.setLayoutParams(inner);
+        }
+    }
+
+    private void checkBattery() {
+        if (resizePending) return;
+        resizePending = true;
+        meter.post(() -> {
+            resizePending = false;
+            if (meter.isAttachedToWindow()) sizePanelBattery();
+        });
+    }
+
+    void follow(float offset, float alpha) {
         if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
                 || !HOST.equals(host.getClass().getName())) return;
         // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
@@ -120,13 +177,11 @@ final class ControlHeader {
         primary.place(y);
         secondary.place(y);
         placeholder.apply(0f);
-        if (service != null) service.follow(root.getWidth() * .5f, buttonCenter);
     }
 
     void restore() {
         slide.restore(); opacity.restore(); fade.restore(); placeholder.restore();
         primary.restore(); secondary.restore();
-        if (service != null) service.restore();
     }
 
     private float rowY() { return Math.round(top() * .81f - first.getHeight() * .5f); }

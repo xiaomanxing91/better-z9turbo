@@ -62,6 +62,17 @@ public final class PageMotionCheck {
         check(PageMotion.headerAlpha(0, 0) == 0 && PageMotion.headerAlpha(1, 0) == 1, "header endpoints");
         check(PageMotion.headerAlpha(.3f, 0) > .25f, "late header");
         for (int factor : new int[]{1, 2, 3, 4}) {
+            for (int i = 0; i < 3; i++) {
+                int center = (17 + 48 * i) * factor;
+                float previous = -1f;
+                for (int offset = -96; offset <= 96; offset++) {
+                    float pull = PageMotion.pull(center + offset * factor, 34 * factor, 48 * factor, i);
+                    check(pull >= previous && pull <= 1f, "rail pull reversed or overshot");
+                    check(Math.signum(pull) == Math.signum(offset), "rail bent away from finger");
+                    near(pull, PageMotion.pull(17 + offset, 34, 48, 0), "density-dependent pull");
+                    previous = pull;
+                }
+            }
             int active = 0, changes = 0;
             for (int y : new int[]{17, 40, 42, 40, 45, 65, 88, 90, 88, 94, 113, 135, 89, 85, 65, 38, 37, 17, -5}) {
                 int hit = PageMotion.target(y * factor, 34 * factor, 48 * factor, active, 3 * factor);

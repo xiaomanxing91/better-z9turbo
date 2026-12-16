@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v22     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v23     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         label(body,"电池示例依次为普通充电 25%、快充 96%、未充电 63%、满电、低电量和省电模式。",13,0xffa6a7af);
         label(body,"双卡与电量",18,0xffffffff);
         label(body,"桌面双卡信号上排为默认数据卡。控制中心副卡在上，主卡与右侧状态图标、电量百分比同排。",14,0xffc0c1c9);
-        label(body,"控制中心 · 布局示意",18,0xffffffff);
+        label(body,"控制中心 · 布局示意（配色跟随系统）",18,0xffffffff);
         addConnectionPreview(body);
         label(body,"点加号编辑，长按电源键打开系统菜单。点四小圆展开连接卡，点空白收起。点按或上下滑动右侧图标切换常用、音乐和连接页。",14,0xffc0c1c9);
         label(body,"启用模块",18,0xffffffff);
@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
                 circle(c, card.right(), card.lowerSmall(), card.small(), ControlSymbol.HOTSPOT, 0);
                 circle(c, card.farSmall(), card.lowerSmall(), card.small(), ControlSymbol.MORE, 0);
                 for (int i = 0; i < shortcuts.length; i++)
-                    circle(c, 528 + i % 3 * 165, 5 + i / 3 * 156, 140, shortcuts[i], i == 6 || i == 2 ? -1 : 0);
+                    circle(c, 528 + i % 3 * 165, 5 + i / 3 * 156, 140, shortcuts[i], 0);
                 c.restoreToCount(save);
             }
 
@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
                 paint.setColor(fill == 0 ? 0xff46464a : fill);
                 c.drawCircle(x + r, y + r, r, paint);
                 glyph.paint(c, paint, path, x + r, y + r, side * (side > 150 ? .44f : .53f),
-                        fill == -1 ? glyph.activeInk() : -1, fill != 0);
+                        0xffffffff, fill != 0);
             }
         };
         preview.setContentDescription("连接卡和八个快捷键的静态示例");

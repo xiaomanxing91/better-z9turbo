@@ -34,7 +34,6 @@ final class ControlCenter {
     static final String EDITOR = QS + "qs.customize.VivoSuperQSCustomizer";
     private static final String SLASH = PLUGIN + ".android.systemui.qs.tileimpl.SlashImageView";
     static final String TILE = BASE + "qs.tileimpl.VivoSuperQSTileViewImpl";
-    static final String TILE_PARAMS = TILE + "$SuperQSTileViewParams";
     private static final String CONNECT_GROUP = QS + "view.VivoSuperQSConnectGroupViewImpl";
     private static final String RING_GROUP = QS + "view.VivoSuperQSRingVibrateViewImpl";
     private static final String FIXED = QS + "VivoSuperQSFixTileLayout";
@@ -151,16 +150,14 @@ final class ControlCenter {
         if (!(image.getTag(ICON) instanceof TileIcon icon) || icon.state == 0 || image.getDrawable() == null)
             return false;
         View view = image;
-        boolean inGrid = false, whiteTile = false;
+        boolean inGrid = false;
         ConnectionCard conn = null;
         for (int i = 0; i < 18 && view != null; i++) {
             if (view.getTag(CONNECTION) instanceof ConnectionCard panel) conn = panel;
             if (view.getTag(LIVE) == Boolean.TRUE) {
                 inGrid = true;
-                whiteTile |= CUSTOM.equals(view.getClass().getName());
                 break;
             }
-            if (RING_GROUP.equals(view.getClass().getName())) whiteTile = true;
             view = view.getParent() instanceof View parent ? parent : null;
         }
         if (!inGrid || !portrait(image) || (conn != null && !conn.arranged)) return false;
@@ -172,8 +169,12 @@ final class ControlCenter {
             if (symbol == null) return false;
         }
         ColorStateList tint = image.getImageTintList();
-        int color = tint == null ? Color.WHITE : tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
-        if (whiteTile && icon.state == 2 && !icon.fixed && symbol.whiteWhenOn()) color = symbol.activeInk();
+        // Follow the native state tint, including intermediate frames. Some tiles
+        // use a color filter instead of a tint list.
+        android.graphics.ColorFilter filter = image.getColorFilter();
+        if (filter == null) filter = image.getDrawable().getColorFilter();
+        if (filter == null && tint == null && !icon.fixed) return false;
+        int color = filter != null || tint == null ? Color.WHITE : tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
         int alpha = Color.alpha(color) * image.getImageAlpha() / 255;
         int edge = Math.min(image.getWidth(), image.getHeight());
         float ratio = switch (symbol) {
@@ -198,27 +199,13 @@ final class ControlCenter {
                 cy = current.getHeight() * .5f - top;
             }
         }
-        symbol.paint(canvas, paint, path, cx, cy,
-                edge * ratio, (color & 0xffffff) | alpha << 24, icon.state == 2);
+        android.graphics.ColorFilter previous = paint.getColorFilter();
+        try {
+            paint.setColorFilter(filter);
+            symbol.paint(canvas, paint, path, cx, cy,
+                    edge * ratio, (color & 0xffffff) | alpha << 24, icon.state == 2);
+        } finally { paint.setColorFilter(previous); }
         return true;
-    }
-
-    static boolean whiteCircle(View tile, Object params) {
-        if (!TILE.equals(tile.getClass().getName()) || !portrait(tile)) return false;
-        View current = tile;
-        boolean ring = false, themed = false;
-        for (int i = 0; i < 10 && current.getParent() instanceof View parent; i++) {
-            current = parent;
-            String type = current.getClass().getName();
-            if (RING_GROUP.equals(type)) ring = true;
-            if (CUSTOM.equals(type) || FIXED.equals(type)) {
-                themed = (ring || CUSTOM.equals(type)) && liveGrid(current);
-                break;
-            }
-        }
-        if (!themed || XposedHelpers.getIntField(params, "mTileState") != 2) return false;
-        ControlSymbol symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(params, "mSpec"));
-        return symbol != null && symbol.whiteWhenOn();
     }
 
     private static ControlSymbol playState(ImageView image) {
@@ -560,12 +547,15 @@ final class ControlCenter {
         if (edits == null) { edits = new LayoutEdits(); ring.setTag(RING, edits); }
         edits.quiet(backdrop);
         edits.quiet(child(ring, "tile_group_line_1"));
-        edits.bounds(left, 0, 0, side, side);
-        edits.bounds(right, line.getWidth() - side, 0, side, side);
+        // OriginOS animates each tile's scale back to 1 on release. Size the
+        // containers instead so the visible bounds and hit areas stay aligned.
+        int nativeSide = a.getWidth();
+        edits.bounds(left, 0, 0, nativeSide, nativeSide);
+        edits.bounds(right, line.getWidth() - side, 0, nativeSide, nativeSide);
         edits.offset(a, -a.getLeft(), -a.getTop());
         edits.offset(b, -b.getLeft(), -b.getTop());
-        edits.scale(a, (float) side / a.getWidth());
-        edits.scale(b, (float) side / b.getWidth());
+        edits.scale(left, (float) side / nativeSide);
+        edits.scale(right, (float) side / nativeSide);
     }
 
     private static boolean named(View view, String name) {

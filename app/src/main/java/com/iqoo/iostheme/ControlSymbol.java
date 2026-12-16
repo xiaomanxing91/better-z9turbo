@@ -11,21 +11,6 @@ enum ControlSymbol {
     PLAY, PAUSE, PREVIOUS, NEXT, AIRPLAY, SUN, SPEAKER, MUTE, TIMER, ADD, EDIT,
     POWER, HEART, MUSIC, ANTENNA, MORE;
 
-    int activeInk() {
-        return switch (this) {
-            case ROTATE, BELL, RECORD -> 0xffff3b46;
-            default -> 0xff09090b;
-        };
-    }
-
-    boolean whiteWhenOn() {
-        return switch (this) {
-            case AIRPLANE, CELLULAR, BLUETOOTH, HOTSPOT, LOCATION, ROTATE, VIBRATE, BELL,
-                    FLASHLIGHT, RECORD, DARK, BATTERY -> true;
-            default -> false;
-        };
-    }
-
     static ControlSymbol forSpec(String spec) {
         if (spec == null) return null;
         return switch (spec) {

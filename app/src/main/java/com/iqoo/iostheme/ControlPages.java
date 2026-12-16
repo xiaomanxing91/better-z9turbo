@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
-import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -12,6 +11,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.IdentityHashMap;
@@ -237,6 +237,7 @@ final class ControlPages {
             }
             header = ControlHeader.of(status);
             if (header != null) header.position(cardTop());
+            chrome.bindService(status);
         }
     }
 
@@ -384,7 +385,6 @@ final class ControlPages {
         opacity = PageMotion.clamp(alpha);
         preview = PageMotion.clamp(held);
         applyContentFrame();
-        chrome.rail.invalidate();
         chrome.followPanel();
     }
 
@@ -556,6 +556,8 @@ final class ControlPages {
 
     private final class Chrome extends ViewGroup implements ViewTreeObserver.OnPreDrawListener {
         final ControlButton add, power;
+        final TextView serviceLabel;
+        RunningService service;
         final Rail rail;
         final int slop, actionSize, railSize, railStep;
 
@@ -567,8 +569,27 @@ final class ControlPages {
             power = button(ControlSymbol.POWER, "长按打开系统电源菜单");
             add.setOnClickListener(v -> openEditor());
             power.setOnLongClickListener(v -> { powerMenu(); return true; });
+            serviceLabel = new TextView(context);
+            serviceLabel.setText(RunningService.LABEL);
+            serviceLabel.setTextColor(0xffffffff);
+            serviceLabel.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+            serviceLabel.setGravity(android.view.Gravity.CENTER);
+            serviceLabel.setSingleLine(true);
+            serviceLabel.setIncludeFontPadding(false);
+            serviceLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+            serviceLabel.setVisibility(INVISIBLE);
+            serviceLabel.setOnClickListener(v -> {
+                if (service != null && !service.open()) unavailable("暂时无法打开正在运行的服务");
+            });
             rail = new Rail(context);
-            addView(add); addView(power); addView(rail);
+            addView(add); addView(power); addView(serviceLabel); addView(rail);
+        }
+
+        void bindService(View root) {
+            RunningService next = RunningService.bind(root);
+            if (next == service) return;
+            if (service != null) service.restore();
+            service = next;
         }
 
         @Override protected void onAttachedToWindow() {
@@ -625,7 +646,16 @@ final class ControlPages {
             setOpacity(add, topAlpha); setOpacity(power, topAlpha);
             setEnabled(add, topAlpha > .9f && pull >= .99f && !exiting);
             setEnabled(power, add.isEnabled());
-            if (header != null && status.isAttachedToWindow()) header.follow(shift, topAlpha, add.getTop() + actionSize * .5f);
+            if (header != null && status.isAttachedToWindow()) header.follow(shift, topAlpha);
+            boolean hasService = service != null && serviceLabel.getWidth() > 0 && service.visible();
+            if (service != null) service.mirror(hasService);
+            if (hasService) {
+                move(serviceLabel, buttonShift);
+                setOpacity(serviceLabel, topAlpha);
+                setEnabled(serviceLabel, add.isEnabled());
+            }
+            int visibility = hasService && topAlpha > .001f ? VISIBLE : INVISIBLE;
+            if (serviceLabel.getVisibility() != visibility) serviceLabel.setVisibility(visibility);
         }
 
         private float statusBaseShift(Object commonParent) {
@@ -641,6 +671,8 @@ final class ControlPages {
 
         void restoreHeader() {
             if (header != null) header.restore();
+            if (service != null) service.restore();
+            serviceLabel.setVisibility(INVISIBLE);
         }
 
         private void setEnabled(View v, boolean value) { if (v.isEnabled() != value) v.setEnabled(value); }
@@ -669,17 +701,18 @@ final class ControlPages {
                 rail.buttons[i].setSelected(current == i);
                 rail.buttons[i].setEnabled(available(i));
             }
-            rail.invalidate();
         }
 
         boolean hits(float x, float y) {
             return add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
+                    || serviceLabel.isEnabled() && hit(serviceLabel, x, y, false)
                     || rail.getAlpha() > .01f && hit(rail, x, y, false);
         }
 
         @Override protected void onMeasure(int w, int h) {
             setMeasuredDimension(MeasureSpec.getSize(w), MeasureSpec.getSize(h));
             measureExact(add, actionSize, actionSize); measureExact(power, actionSize, actionSize);
+            measureExact(serviceLabel, Math.min(dp(104), getMeasuredWidth() / 2), actionSize);
             measureExact(rail, railSize, railSize + railStep * 2);
             measurePlayer(getMeasuredWidth(), getMeasuredHeight());
         }
@@ -710,6 +743,8 @@ final class ControlPages {
             int inset = Math.max(0, margin + dp(6) - actionSize / 2);
             position(add, inset, top, actionSize, actionSize);
             position(power, getWidth() - inset - actionSize, top, actionSize, actionSize);
+            int labelWidth = serviceLabel.getMeasuredWidth();
+            position(serviceLabel, (getWidth() - labelWidth) / 2, top, labelWidth, actionSize);
             int start = Math.max(dp(112), Math.round(getHeight() * .48f) - rail.getMeasuredHeight() / 2);
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
             placePlayer();
@@ -721,8 +756,14 @@ final class ControlPages {
 
         private final class Rail extends ViewGroup {
             final ControlButton[] buttons;
-            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             final float[] highlight = {1f, 0f, 0f}, startHighlight = new float[3];
+            final int lift = dp(6);
+            final float[] pop = new float[3], startPop = new float[3];
+            final float[] pull = new float[3];
+            final Runnable settle = () -> animatePop(-1);
+            ValueAnimator popAnimation;
+            int raised = -1;
+            float lastMotionY;
             float y, x, marker;
             boolean tracking, scrubbing;
             int hovered = -1;
@@ -732,7 +773,7 @@ final class ControlPages {
 
             Rail(Context context) {
                 super(context);
-                setWillNotDraw(false);
+                setClipChildren(false);
                 buttons = new ControlButton[]{button(ControlSymbol.HEART, "常用"), button(ControlSymbol.MUSIC, "音乐"),
                         button(ControlSymbol.ANTENNA, "连接")};
                 for (int i = 0; i < buttons.length; i++) {
@@ -751,13 +792,56 @@ final class ControlPages {
                 for (int i = 0; i < buttons.length; i++) position(buttons[i], 0, i * railStep, railSize, railSize);
             }
 
-            @Override protected void onDraw(Canvas canvas) {
-                if (preview <= 0f) return;
-                float margin = dp(2), radius = getWidth() * .5f;
-                paint.setColor(((int) (preview * 95) << 24) | 0x26272c);
-                canvas.drawRoundRect(margin, 0, getWidth() - margin, getHeight(), radius, radius, paint);
-                paint.setColor(((int) (preview * 54) << 24) | 0x00ffffff);
-                canvas.drawCircle(radius, railSize * .5f + marker * railStep, radius - dp(4), paint);
+            // Transform only the glyphs. The gesture bounds and page thresholds stay fixed.
+            void renderHighlight() {
+                for (int i = 0; i < buttons.length; i++) {
+                    ControlButton icon = buttons[i];
+                    float amount = pop[i];
+                    float size = 1f + .20f * amount;
+                    float stretch = Math.abs(pull[i]) * amount;
+                    icon.setTranslationX(-lift * amount);
+                    icon.setTranslationY(lift * .60f * pull[i] * amount);
+                    icon.setScaleX(size - .045f * stretch);
+                    icon.setScaleY(size + .09f * stretch);
+                    icon.setHighlight(Math.max(highlight[i], amount));
+                }
+            }
+
+            // The icon can settle while the finger is still holding the scaled page.
+            private void animatePop(int target) {
+                if (raised == target) return;
+                raised = target;
+                if (popAnimation != null) popAnimation.cancel();
+                System.arraycopy(pop, 0, startPop, 0, pop.length);
+                ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+                popAnimation = anim;
+                anim.setInterpolator(new LinearInterpolator());
+                anim.setDuration(target < 0 ? 270 : 100);
+                anim.addUpdateListener(frame -> {
+                    float t = frame.getAnimatedFraction();
+                    float progress = target < 0 ? PageMotion.spring(t) : PageMotion.ease(t);
+                    for (int i = 0; i < pop.length; i++)
+                        pop[i] = mix(startPop[i], i == target ? 1f : 0f, progress);
+                    renderHighlight();
+                });
+                anim.start();
+            }
+
+            private void trackPop(int target, float position) {
+                if (!ValueAnimator.areAnimatorsEnabled()) return;
+                boolean changed = target != hovered;
+                if (!changed && Math.abs(position - lastMotionY) < dp(3)) return;
+                animatePop(available(target) ? target : -1);
+                if (raised >= 0) {
+                    // Keep the outgoing icon's last bend as it shrinks. A quick
+                    // reversal picks up its current shape instead of snapping.
+                    float desired = PageMotion.pull(position, railSize, railStep, target);
+                    pull[target] = mix(pull[target], desired, 1f - .55f * PageMotion.clamp(pop[target]));
+                    renderHighlight();
+                }
+                lastMotionY = position;
+                removeCallbacks(settle);
+                if (raised >= 0) postDelayed(settle, 160);
             }
 
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -795,6 +879,7 @@ final class ControlPages {
                     if (ValueAnimator.areAnimatorsEnabled()) animateTo(PageMotion.HELD, 1, 1, 95, null);
                     else setFrame(PageMotion.HELD, 1, 1);
                 }
+                trackPop(target, y);
                 hovered = target;
                 if (available(target) && target != (handoff == null ? page : handoff.target)) retarget(target);
             }
@@ -849,17 +934,16 @@ final class ControlPages {
                 float progress = next.markerProgress(ms);
                 for (int i = 0; i < buttons.length; i++) {
                     highlight[i] = mix(startHighlight[i], i == next.target ? 1f : 0f, progress);
-                    buttons[i].setHighlight(highlight[i]);
                 }
-                invalidate();
+                renderHighlight();
             }
 
             void updateHighlight(int target) {
                 marker = target;
                 for (int i = 0; i < buttons.length; i++) {
                     highlight[i] = i == target ? 1f : 0f;
-                    buttons[i].setHighlight(highlight[i]);
                 }
+                renderHighlight();
             }
 
             void interruptHandoff() {
@@ -879,8 +963,9 @@ final class ControlPages {
                 if (!tracking) return;
                 if (up && scrubbing) scrub(y);
                 boolean wasScrubbing = scrubbing;
-                abort();
+                stopTracking();
                 if (wasScrubbing) {
+                    animatePop(-1);
                     if (!up && handoff != null && handoff.target != page) retarget(page);
                     stopAnimation();
                     rebound();
@@ -891,7 +976,18 @@ final class ControlPages {
             }
 
             void abort() {
+                stopTracking();
+                if (popAnimation != null) popAnimation.cancel();
+                popAnimation = null;
+                raised = -1;
+                java.util.Arrays.fill(pop, 0f);
+                java.util.Arrays.fill(pull, 0f);
+                renderHighlight();
+            }
+
+            private void stopTracking() {
                 removeCallbacks(longPress);
+                removeCallbacks(settle);
                 if (tracking && getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 tracking = scrubbing = false;
                 hovered = -1;

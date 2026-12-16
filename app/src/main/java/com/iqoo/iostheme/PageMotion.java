@@ -29,6 +29,12 @@ final class PageMotion {
         return Math.max(0, Math.min(2, Math.round(index)));
     }
 
+    // A soft limit near each midpoint keeps the glyph close to its touch target.
+    static float pull(float y, int size, int step, int index) {
+        float distance = (y - size * .5f - index * step) / (step * .5f);
+        return (float) Math.tanh(distance * 1.4f);
+    }
+
     /** A short linear fade-through, starting from the actual displayed frame on retarget. */
     static final class Handoff {
         private static final float SWAP_ALPHA = .08f;

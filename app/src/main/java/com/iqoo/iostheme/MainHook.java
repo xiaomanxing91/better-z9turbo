@@ -33,7 +33,7 @@ public final class MainHook implements IXposedHookLoadPackage {
     private static final String HEADER = PLUGIN + ".systemui.statusbar.header.VivoQSHeader";
     private static final String NETWORK = "com.vivo.systemui.statusbar.network.";
     private static final String WIFI_TASK = SYSTEM + ".statusbar.pipeline.wifi.ui.binder.WifiViewBinder$bind$updateTask$1";
-    private static final String BATTERY = "com.vivo.systemui.battery.VivoHorBatteryIconView";
+    static final String BATTERY = "com.vivo.systemui.battery.VivoHorBatteryIconView";
     private static final int CLOCK = 0x1f00a000;
     static final int SIGNAL = 0x1f00a001, WIFI = 0x1f00a002;
     private static final int HIDDEN_PERCENT = 0x1f00a003;
@@ -43,7 +43,8 @@ public final class MainHook implements IXposedHookLoadPackage {
     private static final int WATCH_METER = 0x1f00a00c;
     private static final int CLOCK_TINT_WATCH = 0x1f00a011;
     private volatile WeakReference<TextView> homeClock = new WeakReference<>(null);
-    private volatile boolean locating;
+    private volatile boolean locating, locationOff;
+    private volatile WeakReference<TextView> transitionClock = new WeakReference<>(null);
     private int splitIconsId;
     private ClassLoader panelLoader;
     private final Set<String> logged = new HashSet<>();
@@ -79,6 +80,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                     Object copy = XposedHelpers.getObjectField(p.thisObject, "mFakeClock");
                     if (!(host instanceof TextView source) || source != homeClock.get()
                             || !(copy instanceof TextView target) || target != find(target, "fake_bar_clock")) return;
+                    transitionClock = new WeakReference<>(target);
                     ClockFace.matchTransition(source, target);
                     once("transition clock matched");
                 }));
@@ -94,11 +96,6 @@ public final class MainHook implements IXposedHookLoadPackage {
                     hook(loader, ControlCenter.ICON_VIEW, "setIcon", ImageView.class, ControlCenter.STATE,
                             boolean.class, after(icon -> ControlCenter.cacheTileIcon((View) icon.thisObject,
                                     (ImageView) icon.args[0], icon.args[1])));
-                    hook(loader, ControlCenter.TILE, "getCircleColorFromParams", ControlCenter.TILE_PARAMS,
-                            after(color -> {
-                                if (ControlCenter.whiteCircle((View) color.thisObject, color.args[0]))
-                                    color.setResult(Color.WHITE);
-                            }));
                     hook(loader, ControlCenter.PANEL, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
                         @Override protected void beforeHookedMethod(MethodHookParam p) {
                             try {
@@ -170,17 +167,18 @@ public final class MainHook implements IXposedHookLoadPackage {
         String policy = SYSTEM + ".statusbar.phone.PhoneStatusBarPolicy";
         hook(cl, policy, "init", after(p -> {
             Object controller = XposedHelpers.getObjectField(p.thisObject, "mLocationController");
-            locating = (boolean) XposedHelpers.callMethod(controller, "isLocationActive");
-            syncStatus();
+            refreshLocation(controller);
             once("location state initialized");
         }));
-        hook(cl, policy, "onLocationActiveChanged", boolean.class, after(p -> {
-            locating = (boolean) p.args[0];
-            syncStatus();
-        }));
+        hook(cl, policy, "onLocationActiveChanged", boolean.class, after(p ->
+                refreshLocation(XposedHelpers.getObjectField(p.thisObject, "mLocationController"))));
+        hook(cl, SYSTEM + ".statusbar.policy.LocationControllerImpl$H", "locationSettingsChanged", after(p ->
+                refreshLocation(XposedHelpers.getObjectField(p.thisObject, "this$0"))));
         String split = "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer";
         hook(cl, "com.vivo.systemui.serviceAndPermission.VivoFrontServiceView", "updatePrivacyDescription",
                 after(p -> RunningService.descriptionChanged((View) p.thisObject)));
+        hook(cl, "com.vivo.systemui.serviceAndPermission.VivoFrontServiceView", "onNumberOfPackagesChanged",
+                int.class, after(p -> RunningService.countChanged((View) p.thisObject, (int) p.args[0])));
         hook(cl, split, "updateResources", after(p -> ControlHeader.resources((View) p.thisObject)));
         hook(cl, split, "onFinishInflate", after(p -> {
             View plane = find((View) p.thisObject, "vivo_split_qs_airplane");
@@ -197,7 +195,7 @@ public final class MainHook implements IXposedHookLoadPackage {
         }));
         hook(cl, SYSTEM + ".statusbar.StatusBarIconView", "isIconVisible", after(p -> {
             View icon = (View) p.thisObject;
-            if (HomeStatus.moved(icon)) p.setResult(false);
+            if (HomeStatus.moved(icon) || staleLocation(icon)) p.setResult(false);
         }));
         hook(cl, SYSTEM + ".statusbar.StatusBarIconView", "onDraw", Canvas.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -209,7 +207,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                     // A newly arriving notification can temporarily animate all
                     // status icons. The selected focus glyph belongs beside the
                     // clock even while its source slot reports an alpha below 1.
-                    if (HomeStatus.moved(icon)) {
+                    if (HomeStatus.moved(icon) || staleLocation(icon)) {
                         p.setResult(null);
                         return;
                     }
@@ -369,6 +367,25 @@ public final class MainHook implements IXposedHookLoadPackage {
         return StatusGlyph.forResource(icon.getResources().getResourceEntryName(res.getResId()));
     }
 
+    private boolean staleLocation(View icon) {
+        return locationOff && icon.getParent() instanceof View parent && parent.getTag(HomeStatus.BOUND) != null
+                && "location".equals(XposedHelpers.callMethod(icon, "getSlot"));
+    }
+
+    private void refreshLocation(Object controller) {
+        boolean off = !(boolean) XposedHelpers.callMethod(controller, "isLocationEnabled");
+        boolean changed = locationOff != off;
+        locationOff = off;
+        locating = !off && (boolean) XposedHelpers.callMethod(controller, "isLocationActive");
+        TextView clock = homeClock.get();
+        if (clock == null) return;
+        clock.post(() -> {
+            if (homeClock.get() != clock) return;
+            if (changed && clock.getTag(HomeStatus.BOUND) instanceof HomeStatus row) row.refreshSlots();
+            syncStatus();
+        });
+    }
+
     private void syncStatus() {
         TextView clock = homeClock.get();
         if (clock == null || !(clock.getTag(HomeStatus.BOUND) instanceof HomeStatus row) || row.pending) return;
@@ -378,6 +395,8 @@ public final class MainHook implements IXposedHookLoadPackage {
             try {
                 if (homeClock.get() != clock || !clock.isAttachedToWindow()) return;
                 StatusGlyph shown = row.update(locating);
+                TextView copy = transitionClock.get();
+                if (copy != null && copy.isAttachedToWindow()) ClockFace.setIndicator(copy, shown);
                 if (shown != null) once("home clock indicator " + shown);
             } catch (Throwable t) { failed("clock indicator", t); }
         });
@@ -581,5 +600,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v22] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v23] " + message); }
 }

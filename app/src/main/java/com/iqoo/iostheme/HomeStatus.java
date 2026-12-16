@@ -25,9 +25,15 @@ final class HomeStatus {
 
     private HomeStatus(TextView clock, ViewGroup icons) { this.clock = clock; this.icons = icons; }
 
+    void refreshSlots() {
+        for (int i = 0; i < icons.getChildCount(); i++) icons.getChildAt(i).invalidate();
+        icons.requestLayout();
+    }
+
     private static int priority(StatusGlyph glyph) {
         return switch (glyph) {
-            case LOCATION -> 4;
+            // Only the location controller can select LOCATION. Its slot may be stale.
+            case LOCATION -> 0;
             case MOON, SLEEP, READ, SPORT, WORK, PERSON, STUDY, MEDITATE -> 3;
             case SILENT, VIBRATE -> 2;
             default -> 0;
@@ -37,7 +43,7 @@ final class HomeStatus {
     StatusGlyph update(boolean locating) {
         StatusGlyph glyph = locating ? StatusGlyph.LOCATION : null;
         View selectedNext = null;
-        int best = glyph == null ? 0 : priority(glyph);
+        int best = locating ? 4 : 0;
         // Preserve the active mode icon while the status container transiently
         // changes child visibility/width during a notification animation.
         if (glyph == null && selected != null && icons.indexOfChild(selected) >= 0

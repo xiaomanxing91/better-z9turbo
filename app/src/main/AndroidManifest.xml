@@ -12,7 +12,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v22 · 控制中心右侧胶囊线性切页" />
+            android:value="iQOO 状态栏 v23 · 下拉电池尺寸、服务提示和定位状态修复" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
