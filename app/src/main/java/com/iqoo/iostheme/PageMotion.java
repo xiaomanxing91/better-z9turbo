@@ -12,8 +12,8 @@ final class PageMotion {
     }
 
     static float shadeSpring(float fraction) {
-        double t = 6.8 * clamp(fraction);
-        return (float) ((1 - (1 + t) * Math.exp(-t)) / (1 - 7.8 * Math.exp(-6.8)));
+        double t = 5.6 * clamp(fraction);
+        return (float) ((1 - (1 + t) * Math.exp(-t)) / (1 - 6.6 * Math.exp(-5.6)));
     }
 
     static float shadeHeaderAlpha(float pull, float held) {

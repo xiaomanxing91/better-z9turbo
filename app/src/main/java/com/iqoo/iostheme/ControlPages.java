@@ -61,6 +61,8 @@ final class ControlPages {
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
     private boolean editScreen, exiting, musicEntry;
     private boolean detailSuspended;
+    private View shadeWindow;
+    private ControlHeader closingHeader;
     private float downX, downY;
 
     private ControlPages(FrameLayout panel) {
@@ -98,6 +100,7 @@ final class ControlPages {
     static void pulled(Object window, float height) {
         Object owner = XposedHelpers.getObjectField(window, "mVivoQSPanel");
         if (!(owner instanceof View view) || !(view.getTag(BOUND) instanceof ControlPages p) || !p.eligible) return;
+        if (window instanceof View w) p.shadeWindow = w;
         float threshold = XposedHelpers.getFloatField(window, "mMaxDragDistance");
         if (!(threshold > 0) || !Float.isFinite(height)) return;
         float previous = p.pull;
@@ -108,12 +111,18 @@ final class ControlPages {
                 && (p.closing || p.exiting || !p.showing)) {
             visible(view, true);
         }
+        p.finishHeaderHandoff();
         if (p.showing) p.chrome.followPanel();
     }
 
     static void visible(View view, boolean open) {
         ControlPages p = of(view);
         if (p == null) return;
+        if (!open && (p.showing || p.exiting) && p.header != null
+                && p.shadeWindow != null && p.shadeWindow.isShown()) {
+            p.closingHeader = p.header;
+            p.closingHeader.suppressClosingFrame();
+        }
         p.closing = !open;
         if (!open) {
             p.pull = 0f;
@@ -125,6 +134,20 @@ final class ControlPages {
             p.alignHeader();
         }
         p.refreshChrome();
+        if (open && p.closingHeader != null) {
+            if (p.closingHeader != p.header || !p.showing) p.closingHeader.restore();
+            p.closingHeader = null;
+        }
+    }
+
+    private void finishHeaderHandoff() {
+        if (closingHeader == null) return;
+        if (shadeWindow != null && shadeWindow.isAttachedToWindow() && shadeWindow.isShown()) {
+            closingHeader.suppressClosingFrame();
+        } else {
+            closingHeader.restore();
+            closingHeader = null;
+        }
     }
 
     static void appearing(View view, boolean enter) {
@@ -299,6 +322,7 @@ final class ControlPages {
             panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override public void onViewAttachedToWindow(View v) { refreshChrome(); }
                 @Override public void onViewDetachedFromWindow(View v) {
+                    if (closingHeader != null) { closingHeader.restore(); closingHeader = null; }
                     clearPage(false); chrome.restoreHeader(); status = null; header = null; restoreFooter();
                 }
             });
@@ -762,6 +786,7 @@ final class ControlPages {
         }
 
         @Override public boolean onPreDraw() {
+            finishHeaderHandoff();
             // Native detail dismissal may only change visibility, without laying out the grid.
             if ((showing || detailSuspended) && detailSuspended != shownDetail()) {
                 refreshChrome();
@@ -926,7 +951,7 @@ final class ControlPages {
         void restoreHeader() {
             removeMusicOverlay();
             hideCustom();
-            if (header != null) header.restore();
+            if (header != null && header != closingHeader) header.restore();
             if (service != null) service.restore();
             if (serviceAnimation != null) serviceAnimation.cancel();
             serviceAnimation = null;

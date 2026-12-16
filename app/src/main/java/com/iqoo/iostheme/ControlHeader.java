@@ -179,6 +179,11 @@ final class ControlHeader {
         placeholder.apply(0f);
     }
 
+    void suppressClosingFrame() {
+        fade.apply(0f);
+        placeholder.apply(0f);
+    }
+
     void restore() {
         slide.restore(); opacity.restore(); fade.restore(); placeholder.restore();
         primary.restore(); secondary.restore();
