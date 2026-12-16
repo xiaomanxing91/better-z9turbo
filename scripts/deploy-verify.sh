@@ -1,77 +1,79 @@
 #!/usr/bin/env bash
-# iQOO iOS 主题 Phase1 v5 一键部署 + 验证
-# 用法: bash scripts/deploy-verify.sh
-# 依赖: adb 在 PATH(或 ANDROID_HOME/platform-tools);设备需已 root + LSPosed 模块已启用
-# 流程: 等设备 → 安装 APK → ksud soft-reboot → 等设备回来 → 抓 lspd 日志铁证 → 截状态栏图 → 亮度像素分析
+# 用法：bash scripts/deploy-verify.sh。临时 root 仅使用 SukiSU Nova 软重启。
 
+set -uo pipefail
 export MSYS_NO_PATHCONV=1
 export PATH="$PATH:/d/_sdk/android-sdk/platform-tools"
-ADB=adb
-APK="/d/a/iqoo-ios-theme/app/build/outputs/apk/debug/app-debug.apk"
-PKG="com.iqoo.iostheme"
+
+ADB=${ADB:-adb}
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+APK="app/build/outputs/apk/debug/app-debug.apk"
 LSPD_LOG_DIR="/data/adb/lspd/log"
-SHOT="/data/local/tmp/ios_statusbar.png"
-LOCAL_SHOT="/d/a/iqoo-ios-theme-device-logs/ph1_statusbar_deploy.png"
+TAG="IQOO-iOS [Phase1-v15]"
 
-say(){ echo -e "\033[1;32m[deploy]\033[0m $*"; }
-warn(){ echo -e "\033[1;33m[warn]\033[0m $*"; }
-die(){ echo -e "\033[1;31m[FAIL]\033[0m $*"; exit 1; }
+say()  { printf '[deploy] %s\n' "$*"; }
+warn() { printf '[warn] %s\n' "$*" >&2; }
+die()  { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 
-say "等待设备上线(15s 轮询)..."
-$ADB wait-for-device 2>/dev/null
-for i in $(seq 1 15); do
-  state=$($ADB get-state 2>/dev/null)
-  [ "$state" = "device" ] && break
+command -v "$ADB" >/dev/null 2>&1 || die "adb 未找到"
+[ -f "$APK" ] || die "APK 不存在: $APK (请先构建 assembleDebug)"
+
+say "检查已连接设备"
+SERIAL=$("$ADB" devices | tr -d '\r' | awk '$2=="device" {print $1}') || die "无法获取设备列表"
+[[ -n $SERIAL && $SERIAL != *$'\n'* ]] || die "请只连接一台已授权的设备"
+device() { "$ADB" -s "$SERIAL" "$@" | tr -d '\r'; }
+root_shell() { device shell "su -c '$1'"; }
+
+MODEL=$(device shell getprop ro.product.model) || die "无法读取型号"
+PRODUCT=$(device shell getprop ro.product.name) || die "无法读取产品名"
+say "设备: serial=$SERIAL model=$MODEL product=$PRODUCT"
+[[ $MODEL == V2352GA || $PRODUCT == PD2352M ]] || die "型号不符，停止部署"
+
+[[ $(root_shell 'id -u') == 0 ]] || die "su root 检查失败"
+root_shell 'test -x /data/adb/ksu/bin/ksud' || die "未找到 SukiSU Nova ksud，停止部署"
+
+say "安装 APK"
+INSTALL=$(device install -r "$APK") && grep -qx Success <<<"$INSTALL" || die "安装失败 $INSTALL"
+
+# 记录软重启之前的模块日志。支持日志换文件，也支持原文件追加。
+latest_log() { root_shell "ls -t $LSPD_LOG_DIR/modules_*.log 2>/dev/null | head -1"; }
+valid_log() { [[ $1 =~ ^/data/adb/lspd/log/modules_[a-zA-Z0-9_.:+-]+\.log$ ]]; }
+OLD_LOG=$(latest_log) && valid_log "$OLD_LOG" || die "无法取得 LSPosed 日志基线"
+LINES=$(root_shell "wc -l < $OLD_LOG") && [[ $LINES =~ ^[0-9]+$ ]] || die "日志基线不可读"
+
+say "执行 SukiSU Nova ksud soft-reboot"
+root_shell '/data/adb/ksu/bin/ksud soft-reboot' || warn "软重启命令未正常返回，等待新日志确认"
+say "等待 SystemUI 恢复，请解锁手机以触发顶部状态栏绘制"
+LOG_FULL=''
+seen() { [[ $LOG_FULL == *"$TAG $1"* ]]; }
+for ((attempt=0; attempt<60; attempt++)); do
   sleep 2
+  [[ $(device shell getprop sys.boot_completed 2>/dev/null) == 1 ]] || continue
+  NEW_LOG=$(latest_log 2>/dev/null) && valid_log "$NEW_LOG" || continue
+  START=1
+  [[ $NEW_LOG == "$OLD_LOG" ]] && START=$((LINES + 1))
+  LOG_FULL=$(root_shell "tail -n +$START $NEW_LOG | grep -F \"$TAG\"" 2>/dev/null) || continue
+  seen 'all hooks registered' && seen 'home battery drawn' && break
 done
-[ "$($ADB get-state 2>/dev/null)" = "device" ] || die "设备未就绪(get-state=$($ADB get-state 2>/dev/null))"
+[[ -n $LOG_FULL ]] || die "未发现新的 v15 日志，请检查设备连接、root 和 LSPosed 作用域"
+printf '%s\n' "$LOG_FULL" | tail -n 35
 
-say "旧日志时间戳基线"
-OLD_LOG=$($ADB shell "su -c 'ls -t $LSPD_LOG_DIR/modules_*.log 2>/dev/null | head -1'" 2>/dev/null | tr -d '\r')
-say "旧日志: $OLD_LOG"
-
-say "安装 APK ($APK)"
-$ADB install -r "$APK" || die "adb install 失败"
-say "确认安装路径"
-$ADB shell "pm path $PKG" 2>/dev/null | tr -d '\r'
-
-say "ksud soft-reboot(框架级重启,保留 root)..."
-$ADB shell "su -c '/data/adb/ksu/bin/ksud soft-reboot'" >/dev/null 2>&1
-say "已触发软重启,等待设备回来(最长 120s)..."
-$ADB wait-for-device 2>/dev/null
-for i in $(seq 1 60); do
-  boot=$($ADB shell "getprop sys.boot_completed" 2>/dev/null | tr -d '\r')
-  [ "$boot" = "1" ] && break
-  sleep 2
-done
-[ "$($ADB shell 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r')" = "1" ] || warn "boot_completed 未确认,继续尝试"
-
-say "等待 LSPosed 模块注入(轮询 lspd 新日志)"
-NEW_LOG=""
-for i in $(seq 1 20); do
-  NEW_LOG=$($ADB shell "su -c 'ls -t $LSPD_LOG_DIR/modules_*.log 2>/dev/null | head -1'" 2>/dev/null | tr -d '\r')
-  if [ -n "$NEW_LOG" ] && [ "$NEW_LOG" != "$OLD_LOG" ]; then break; fi
-  sleep 2
-done
-say "新日志: ${NEW_LOG:-未找到新日志}"
-if [ -n "$NEW_LOG" ]; then
-  say "===== LSPosed 模块日志(最新) ====="
-  $ADB shell "su -c 'tail -n 40 \"$NEW_LOG\"'" 2>/dev/null | grep -E "IQOO-iOS|live|inject" | tail -n 30
-fi
-
-say "===== 日志铁证检查 ====="
-LOG_FULL=$($ADB shell "su -c 'cat \"$NEW_LOG\"'" 2>/dev/null)
-for marker in "hooked PhoneStatusBarView.onFinishInflate" "applyIosStatusBar ok" "All hooks registered" "battery onDraw redraw fired" "signal onDraw redraw fired" "VivoMobileSignal.setLevel"; do
-  if echo "$LOG_FULL" | grep -q "$marker"; then
-    say "✅ $marker"
+say "检查 v15 钩子证据"
+FAIL=0
+for marker in "all hooks registered" "home battery drawn"; do
+  if seen "$marker"; then
+    say "OK: $marker"
   else
-    warn "❌ $marker(未出现)"
+    warn "未发现: $marker"
+    FAIL=1
   fi
 done
-
-say "截状态栏图"
-$ADB shell "su -c 'screencap -p $SHOT'" 2>/dev/null
-$ADB pull "$SHOT" "$LOCAL_SHOT" >/dev/null 2>&1 && say "截图 → $LOCAL_SHOT" || warn "截图 pull 失败"
-
-say "收尾: 电池/信号是否改绘成功看上面 ✅ 标记;截图可再用亮度分析核对"
-echo "完成"
+for marker in "shade sliders arranged" "shade grid compacted" {home,lock}" SIM gap closed" {home,shade}" clock styled" {lock,shade}" battery drawn" {home,lock,shade}" signal drawn" {home,lock,shade}" wifi drawn" {home,lock,shade}" speed hidden"; do
+  if seen "$marker"; then
+    say "OK: $marker"
+  else
+    say "本次未触发: $marker (需相应网络状态和绘制事件)"
+  fi
+done
+[ "$FAIL" = "0" ] || die "v15 注入或顶部状态栏初始化证据不完整"
+say "顶部初始化已验证。锁屏、下拉状态栏及网络切换效果需要分别核对。"

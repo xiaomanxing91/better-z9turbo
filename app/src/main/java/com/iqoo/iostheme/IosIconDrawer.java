@@ -1,216 +1,109 @@
 package com.iqoo.iostheme;
 
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RectF;
-import android.view.View;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.widget.ImageView;
 
-/**
- * iOS 27 状态栏图标绘制器 —— "原位改绘":
- * 读原生控件自身的真值字段(电量/信号/状态),在原控件的画布上原位画 iOS 样式图标。
- * 不做任何布局移动/位置修改,图标位置与动画完全跟随原生。
- */
-public class IosIconDrawer {
+/** All coordinates are local to the original icon. No screen offsets or overlay. */
+final class IosIconDrawer {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final BatteryFace battery = new BatteryFace();
 
-    /** 信号强度真值(来自 VivoMobileSignal.setLevel hook),0..4 */
-    public static volatile int signalLevel = 0;
-
-    /** WiFi 可见状态(来自 ModernStatusBarWifiView.setVisibleState hook) */
-    public static volatile int wifiState = 0;
-
-    /** 最近的绘制上下文(供 hook 间传递) */
-    public static volatile Pending pending = null;
-
-    /** 单个图标绘制时需要的真值快照 */
-    public static class Truth {
-        public int signalLevel = -1;
-        public int batteryLevel = -1;
-        public boolean pluggedIn = false;
-        public int batteryMax = 100;
-        public String kind; // "signal" | "wifi" | "battery" | "unknown"
-        public boolean wifiConnected = false;
+    private static int tint(ImageView view, int fallback) {
+        ColorStateList list = view.getImageTintList();
+        int color = list == null ? fallback : list.getColorForState(view.getDrawableState(), list.getDefaultColor());
+        return Color.alpha(color) == 0 ? fallback : color;
     }
 
-    /** 一次绘制暂存(由 onDraw hook before 写入,after 读取) */
-    public static class Pending {
-        public final String cls;
-        public final Truth truth;
-        public Pending(String cls, Truth truth) {
-            this.cls = cls;
-            this.truth = truth;
+    void glyph(Canvas c, ImageView view, StatusGlyph glyph, int fallback) {
+        float size = Math.min(Math.min(view.getWidth(), view.getHeight()), 13 * view.getResources().getDisplayMetrics().density);
+        glyph.paint(c, glyphPaint, path, view.getWidth() / 2f, view.getHeight() / 2f, size, tint(view, fallback));
+    }
+
+    void dualSignal(Canvas c, ImageView view, int upper, int lower, int fallback) {
+        float w = view.getWidth(), h = view.getHeight();
+        float scale = Math.min(w / 15f, h / 12f);
+        c.translate((w - 15 * scale) / 2, (h - 12 * scale) / 2);
+        c.scale(scale, scale);
+        paint.setColor(tint(view, fallback));
+        int alpha = paint.getAlpha() * view.getImageAlpha() / 255;
+        for (int i = 0; i < 4; i++) {
+            float x = .1f + i * 3.94f;
+            paint.setAlpha(i < upper ? alpha : alpha / 4);
+            c.drawRoundRect(x, 5.5f - i * 1.72f, x + 2.95f, 8.25f, 1.48f, 1.48f, paint);
+            paint.setAlpha(i < lower ? alpha : alpha / 4);
+            c.drawRoundRect(x, 9.42f, x + 2.95f, 11.68f, 1.15f, 1.15f, paint);
         }
     }
 
-    /**
-     * 从原生控件自身字段读真值(反射,失败静默回退)。
-     */
-    public static Truth readTruth(View v) {
-        Truth t = new Truth();
-        String cn = v.getClass().getName();
-        try {
-            if (cn.contains("VivoMobileSignal") || cn.contains("MobileSignal")) {
-                t.kind = "signal";
-                t.signalLevel = readIntField(v, "mDisplayLevel", -1);
-                if (t.signalLevel < 0) t.signalLevel = readIntField(v, "mTargetLevel", -1);
-                if (t.signalLevel < 0) t.signalLevel = signalLevel;
-                t.signalLevel = Math.max(0, Math.min(4, t.signalLevel));
-            } else if (cn.contains("BatteryIconView")) {
-                // vivo 三个电池样式子类(VivoCir/Hor/VerBatteryIconView):
-                // 真值在 VivoBatteryIconBaseView 上 —— mBatteryLevel/mPluggedIn/mCharging
-                t.kind = "battery";
-                t.batteryLevel = readIntField(v, "mBatteryLevel", -1);
-                if (t.batteryLevel < 0) t.batteryLevel = readIntField(v, "mLevel", -1);
-                t.pluggedIn = readBoolField(v, "mPluggedIn", false)
-                        || readBoolField(v, "mCharging", false)
-                        || readBoolField(v, "mCharged", false);
-                if (t.batteryLevel < 0) t.batteryLevel = 50;
-                t.batteryLevel = Math.max(0, Math.min(100, t.batteryLevel));
-            } else if (cn.contains("BatteryMeterView")) {
-                // 容器类回退分支(BatteryMeterView 自身也有 mLevel/mPluggedIn):
-                // 现在不主动 hook 它,保留以兼容未来目标变化
-                t.kind = "battery";
-                t.batteryLevel = readIntField(v, "mLevel", -1);
-                if (t.batteryLevel < 0) t.batteryLevel = readIntField(v, "mBatteryLevel", -1);
-                t.pluggedIn = readBoolField(v, "mPluggedIn", false)
-                        || readBoolField(v, "mCharging", false)
-                        || readBoolField(v, "mCharged", false);
-                if (t.batteryLevel < 0) t.batteryLevel = 50;
-                t.batteryLevel = Math.max(0, Math.min(100, t.batteryLevel));
+    // Center the actual RAT drawable, including the carrier-selected 4G/5G variant.
+    void networkType(Canvas c, ImageView view, Drawable type) {
+        Rect b = type.getBounds();
+        float scale = Math.min(view.getWidth() * .98f / b.width(), view.getHeight() * .76f / b.height());
+        c.translate(view.getWidth() / 2f, view.getHeight() / 2f);
+        c.scale(scale, scale);
+        c.translate(-b.exactCenterX(), -b.exactCenterY());
+        type.draw(c);
+    }
+
+    // The top left of each native mobile slot is also used by the 4G/5G badge.
+    void signal(Canvas c, ImageView view, int level, int fallback) {
+        float w = view.getWidth(), h = view.getHeight();
+        float scale = Math.min(w / 17f, h / 10.5f);
+        c.translate((w - 17 * scale) / 2, (h - 10.5f * scale) / 2);
+        c.scale(scale, scale);
+        paint.setColor(tint(view, fallback));
+        int alpha = paint.getAlpha() * view.getImageAlpha() / 255;
+        for (int i = 0; i < 4; i++) {
+            float left = .12f + 4.56f * i;
+            float top = 6.6f - 2.2f * i;
+            paint.setAlpha(i < level ? alpha : alpha / 4);
+            c.drawRoundRect(left, top, left + 3.06f, 10.5f, 1.53f, 1.53f, paint);
+        }
+    }
+
+    // Three fan segments. At the weakest connected level only the wedge is bright.
+    void wifi(Canvas c, ImageView view, int level, int fallback) {
+        float w = view.getWidth(), h = view.getHeight();
+        float scale = Math.min(w / 16f, h / 12f);
+        c.translate(w / 2, (h + 11 * scale) / 2);
+        c.scale(scale, scale);
+        paint.setColor(tint(view, fallback));
+        int alpha = paint.getAlpha() * view.getImageAlpha() / 255;
+        for (int i = 0; i < 3; i++) {
+            float r = 10.15f - i * 3.9f;
+            // A partial alpha on the middle band distinguishes all four Vivo levels.
+            int threshold = i == 2 ? 0 : 3 - i;
+            paint.setAlpha(level >= threshold ? alpha : (level == 1 && i == 1 ? alpha / 2 : alpha / 5));
+            path.rewind();
+            if (i < 2) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeWidth(2.55f);
+                c.drawArc(-r, -r, r, r, 230, 80, false, paint);
+                paint.setStyle(Paint.Style.FILL);
             } else {
-                t.kind = "unknown";
-            }
-        } catch (Throwable e) {
-            t.kind = "unknown";
-        }
-        return t;
-    }
-
-    /**
-     * 在原控件的画布上画 iOS 样式图标。kind 决定画什么。
-     */
-    public static void drawIos(View v, Canvas canvas) {
-        Truth t = (pending != null) ? pending.truth : readTruth(v);
-        if (t == null) return;
-        float w = v.getWidth(), h = v.getHeight();
-        if (w <= 0 || h <= 0) return;
-        float cx = w / 2f, cy = h / 2f;
-        // 图标主色:浅色(wallpaper 亮时 iOS 是黑,这里先固定白,后续接主题)
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFFFFFFFF);
-        p.setStyle(Paint.Style.FILL);
-
-        switch (t.kind) {
-            case "signal":
-                drawSignalBars(canvas, p, w, h, t.signalLevel);
-                break;
-            case "battery":
-                drawBatteryPill(canvas, p, w, h, t);
-                break;
-            case "wifi":
-                drawWifiArc(canvas, p, w, h, t.wifiConnected);
-                break;
-            default:
-                break; // 未知:不动(避免画错)
-        }
-    }
-
-    /** iOS 风格信号:4 条竖条,左低右高,顶部圆角接近三角形 */
-    private static void drawSignalBars(Canvas canvas, Paint p, float w, float h, int level) {
-        int n = 4;
-        float gap = w * 0.06f;
-        float totalGap = gap * (n - 1);
-        float bw = (w - totalGap) / n;
-        float baseY = h * 0.92f;
-        float[] heights = { h * 0.28f, h * 0.45f, h * 0.62f, h * 0.80f };
-        for (int i = 0; i < n; i++) {
-            float x0 = i * (bw + gap);
-            float top = baseY - heights[i];
-            RectF r = new RectF(x0, top, x0 + bw, baseY);
-            if (i < level) {
-                canvas.drawRoundRect(r, bw * 0.4f, bw * 0.4f, p);
-            } else {
-                // 未达满格:画轮廓
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(Math.max(1f, bw * 0.14f));
-                canvas.drawRoundRect(r, bw * 0.4f, bw * 0.4f, p);
-                p.setStyle(Paint.Style.FILL);
+                path.moveTo(-2.12f, -2.46f);
+                path.quadTo(0, -3.9f, 2.12f, -2.46f);
+                path.quadTo(2.54f, -2.05f, 2f, -1.5f);
+                path.lineTo(.68f, -.08f);
+                path.quadTo(0, .54f, -.68f, -.08f);
+                path.lineTo(-2f, -1.5f);
+                path.quadTo(-2.54f, -2.05f, -2.12f, -2.46f);
+                path.close();
+                c.drawPath(path, paint);
             }
         }
     }
 
-    /** iOS 风格电池:胶囊外壳 + 按电量填充 + 右端小正极 */
-    private static void drawBatteryPill(Canvas canvas, Paint p, float w, float h, Truth t) {
-        float bodyW = w * 0.78f;
-        float bodyH = h * 0.68f;
-        float bodyX = 0, bodyY = (h - bodyH) / 2f;
-        float radius = bodyH / 2f;
-        RectF body = new RectF(bodyX, bodyY, bodyX + bodyW, bodyY + bodyH);
-
-        // 外壳(描边) —— iOS 26+ 实心胶囊边框
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1.5f, h * 0.10f));
-        p.setColor(0xFFFFFFFF);
-        canvas.drawRoundRect(body, radius, radius, p);
-
-        // 正极小凸起
-        float tipW = w * 0.08f, tipH = bodyH * 0.32f;
-        canvas.drawRoundRect(new RectF(bodyX + bodyW, (h - tipH) / 2f,
-                bodyX + bodyW + tipW, (h + tipH) / 2f), tipW / 2f, tipW / 2f, p);
-
-        // 电量填充
-        float level = t.batteryLevel / 100f;
-        float pad = p.getStrokeWidth() * 1.1f;
-        RectF fill = new RectF(bodyX + pad, bodyY + pad,
-                bodyX + pad + (bodyW - 2 * pad) * level, bodyY + bodyH - pad);
-        if (fill.width() > 0) {
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(t.pluggedIn ? 0xFF4CD964 : (t.batteryLevel <= 20 ? 0xFFFF3B30 : 0xFFFFFFFF));
-            canvas.drawRoundRect(fill, Math.max(1f, radius - pad), Math.max(1f, radius - pad), p);
-        }
-    }
-
-    /** iOS 风格 WiFi:3 段弧 + 底部实心点 */
-    private static void drawWifiArc(Canvas canvas, Paint p, float w, float h, boolean connected) {
-        if (!connected) {
-            p.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(w / 2f, h * 0.82f, Math.max(1.5f, w * 0.06f), p);
-            return;
-        }
-        float cx = w / 2f, cy = h * 0.62f;
-        float r0 = h * 0.10f, r1 = h * 0.30f, r2 = h * 0.50f, r3 = h * 0.70f;
-        Paint arc = new Paint(Paint.ANTI_ALIAS_FLAG);
-        arc.setStyle(Paint.Style.STROKE);
-        arc.setStrokeCap(Paint.Cap.ROUND);
-        arc.setColor(0xFFFFFFFF);
-        // 画 3 段同心弧:张角约 105°,斜向左上
-        float start = 145f; // 起始角(度),让弧朝左上张开
-        float sweep = 70f;
-        arc.setStrokeWidth(Math.max(2f, h * 0.10f));
-        for (float r : new float[]{r3, r2, r1}) {
-            RectF b = new RectF(cx - r, cy - r, cx + r, cy + r);
-            canvas.drawArc(b, start, sweep, false, arc);
-        }
-        p.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(cx, h * 0.88f, Math.max(1.5f, w * 0.05f), p);
-    }
-
-    // ---- 反射小工具 ----
-    private static int readIntField(View v, String name, int def) {
-        try {
-            Object val = de.robv.android.xposed.XposedHelpers.getObjectField(v, name);
-            return val instanceof Number ? ((Number) val).intValue() : def;
-        } catch (Throwable t) {
-            return def;
-        }
-    }
-
-    private static boolean readBoolField(View v, String name, boolean def) {
-        try {
-            Object val = de.robv.android.xposed.XposedHelpers.getObjectField(v, name);
-            return val instanceof Boolean ? (Boolean) val : def;
-        } catch (Throwable t) {
-            return def;
-        }
+    void battery(Canvas c, ImageView view, int level, boolean charging, boolean fastCharging, boolean saver, int tint) {
+        battery.draw(c, view.getWidth(), view.getHeight(), level, charging, fastCharging, saver, tint);
     }
 }

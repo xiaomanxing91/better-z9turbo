@@ -1,7 +1,20 @@
 package com.iqoo.iostheme;
 
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
+import android.os.Build;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+import java.util.HashSet;
+import java.lang.ref.WeakReference;
+import java.util.Set;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -9,203 +22,498 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-/**
- * iQOO Z9 Turbo (vivo / OriginOS 6, Android 16) → iOS 27 状态栏
- * Phase1 v5:"原位改绘"——不隐藏原生控件、不加覆盖层;
- * hook 原生图标控件的 onDraw,把原生绘制平移出可视区,读控件自身字段的真值,
- * 在原位置、原尺寸画 iOS 样式图标。位置/动画/可见性完全跟随原生(主题思路)。
- */
-public class MainHook implements IXposedHookLoadPackage {
+/** OriginOS 6 / PD2352M. Theme the native bars in the SystemUI process. */
+public final class MainHook implements IXposedHookLoadPackage {
+    private static final String SYSTEM = "com.android.systemui";
+    private static final String BAR = SYSTEM + ".statusbar.phone.PhoneStatusBarView";
+    private static final String LOCK = "com.vivo.systemui.statusbar.phone.VivoKeyguardStatusBarView";
+    private static final String PLUGIN = "com.vivo.systemuiplugin";
+    private static final String HEADER_CLOCK = PLUGIN + ".android.systemui.statusbar.policy.Clock";
+    private static final String HEADER = PLUGIN + ".systemui.statusbar.header.VivoQSHeader";
+    private static final String NETWORK = "com.vivo.systemui.statusbar.network.";
+    private static final String WIFI_TASK = SYSTEM + ".statusbar.pipeline.wifi.ui.binder.WifiViewBinder$bind$updateTask$1";
+    private static final String BATTERY = "com.vivo.systemui.battery.VivoHorBatteryIconView";
+    private static final int CLOCK = 0x1f00a000;
+    static final int SIGNAL = 0x1f00a001, WIFI = 0x1f00a002;
+    private static final int HIDDEN_PERCENT = 0x1f00a003;
+    private static final int NETWORK_ROW = 0x1f00a004;
+    private static final int PLANE = 0x1f00a009;
+    private static final int INNER_DRAWN = 0x1f00a00b;
+    private static final int WATCH_METER = 0x1f00a00c;
+    private static final int CLOCK_TINT_WATCH = 0x1f00a011;
+    private volatile WeakReference<TextView> homeClock = new WeakReference<>(null);
+    private volatile boolean locating;
+    private int splitIconsId;
+    private ClassLoader panelLoader;
+    private final Set<String> logged = new HashSet<>();
+    private final ThreadLocal<IosIconDrawer> drawers = ThreadLocal.withInitial(IosIconDrawer::new);
+    private int errors;
 
-    static final String TAG = "IQOO-iOS";
-    static final String PKG_SYSTEMUI = "com.android.systemui";
-    static final String HK = "[Phase1-v5] ";
-
-    // 绘制进行中标记(WeakHashMap 防止把 tag 槽位占给系统)
-    private static final java.util.WeakHashMap<View, Boolean> IN_FLIGHT =
-            new java.util.WeakHashMap<>();
-
-    // 每个 hook 首次触发的日志标记
-    private static volatile boolean logBatt = false, logSig = false, logWifi = false;
-
-    // hook 注册失败计数:让 "all hooks registered" 只在整个注册零失败时输出
-    private static volatile int hookErrors = 0;
-
-    // 幂等标记:用按键 tag(不占默认 tag 槽位,避免与 SystemUI 既有 tag 冲突)
-    private static final int TAG_KEY_IOS = 0x1F00A000;
-
-    @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-        if (!PKG_SYSTEMUI.equals(lpparam.packageName)) return;
-        log(HK + "SystemUI loaded, hooking...");
-
-        try {
-            // 根状态栏视图:时钟 iOS 化 + 隐藏通知图标区(用户已确认时钟字体满意)
-            Class<?> psbv = XposedHelpers.findClass(
-                    "com.android.systemui.statusbar.phone.PhoneStatusBarView", lpparam.classLoader);
-            XposedBridge.hookAllMethods(psbv, "onFinishInflate", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    try {
-                        applyIosStatusBar((View) param.thisObject);
-                    } catch (Throwable t) {
-                        log(HK + "onFinishInflate apply failed: " + t);
-                    }
-                }
-            });
-            log(HK + "hooked PhoneStatusBarView.onFinishInflate");
-        } catch (Throwable t) {
-            hookErrors++;
-            log(HK + "no PhoneStatusBarView: " + t);
-        }
-
-        // 电池:真正画电池的是三个 vivo 电池样式子类(各自重写 onDraw,按 status_bar_battery_style 选一个生效):
-        // VivoCirBatteryIconView / VivoHorBatteryIconView / VivoVerBatteryIconView → 原位画 iOS 胶囊
-        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoCirBatteryIconView", "BatteryIconView");
-        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoHorBatteryIconView", "BatteryIconView");
-        hookInPlace(lpparam.classLoader, "com.vivo.systemui.battery.VivoVerBatteryIconView", "BatteryIconView");
-
-        // 信号:钩 AnimatedImageView.onDraw(接收者限定 VivoMobileSignal),原位画 iOS 4 条
-        hookInPlace(lpparam.classLoader, "com.android.systemui.statusbar.AnimatedImageView", "VivoMobileSignal");
-
-        // 信号真值:setLevel 转存(供绘制)
-        try {
-            Class<?> vms = XposedHelpers.findClass(
-                    "com.vivo.systemui.statusbar.network.VivoMobileSignal", lpparam.classLoader);
-            XposedBridge.hookAllMethods(vms, "setLevel", new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    try {
-                        Object lv = param.args[0];
-                        if (lv instanceof Integer) {
-                            int v = (Integer) lv;
-                            IosIconDrawer.signalLevel = Math.max(0, Math.min(4, v));
-                        }
-                    } catch (Throwable ignore) {}
-                }
-            });
-            log(HK + "hooked VivoMobileSignal.setLevel → truth bridge");
-        } catch (Throwable t) {
-            hookErrors++;
-            log(HK + "no VivoMobileSignal: " + t);
-        }
-
-        // WiFi:新管线是容器视图(FrameLayout),onDraw 不拦截子图标;本轮只追踪状态,
-        // 让原生 WiFi 图标按真值显示(不造假值),样式 iOS 化留到下一轮绑 binding 子视图。
-        try {
-            Class<?> wifiV = XposedHelpers.findClass(
-                    "com.android.systemui.statusbar.pipeline.wifi.ui.view.ModernStatusBarWifiView",
-                    lpparam.classLoader);
-            XposedBridge.hookAllMethods(wifiV, "setVisibleState", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    IosIconDrawer.wifiState = (param.args[0] instanceof Integer)
-                            ? (Integer) param.args[0] : IosIconDrawer.wifiState;
-                    if (!logWifi) { logWifi = true; log(HK + "wifi setVisibleState → " + IosIconDrawer.wifiState); }
-                }
-            });
-            XposedBridge.hookAllMethods(wifiV, "setIslandState", new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    if (!logWifi) { logWifi = true; log(HK + "wifi islandState → " + param.args[0]); }
-                }
-            });
-            log(HK + "hooked ModernStatusBarWifiView state");
-        } catch (Throwable t) {
-            hookErrors++;
-            log(HK + "no ModernStatusBarWifiView: " + t);
-        }
-
-        log(HK + "all hooks registered" + (hookErrors > 0 ? " (errors=" + hookErrors + ")" : ""));
-    }
-
-    /**
-     * hook 指定类的 onDraw:before 平移画布把原生绘制移出可视区,
-     * after 还原并读真值原位画 iOS 样式。
-     * classNameHint 用类名(而非 instanceof)圈定接收者,可命中继承来的 onDraw。
-     */
-    private void hookInPlace(ClassLoader cl, String className, final String hint) {
-        try {
-            final Class<?> cls = XposedHelpers.findClass(className, cl);
-            XposedBridge.hookAllMethods(cls, "onDraw", new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    Object self = param.thisObject;
-                    if (!(self instanceof View)) return;
-                    View v = (View) self;
-                    if (!v.getClass().getName().contains(hint)) return;
-                    if (v.getWidth() <= 0 || v.getHeight() <= 0) return;
-                    synchronized (IN_FLIGHT) {
-                        if (IN_FLIGHT.containsKey(v)) return;
-                        IN_FLIGHT.put(v, Boolean.TRUE);
-                    }
-                    Canvas c = (Canvas) param.args[0];
-                    IosIconDrawer.pending =
-                            new IosIconDrawer.Pending(v.getClass().getName(), IosIconDrawer.readTruth(v));
-                    c.save();
-                    c.translate(v.getWidth() * 3f, 0); // 原生绘制平移出可视区
-                    markFired(hint);
-                }
-
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    Object self = param.thisObject;
-                    if (!(self instanceof View)) return;
-                    View v = (View) self;
-                    if (!v.getClass().getName().contains(hint)) return;
-                    synchronized (IN_FLIGHT) {
-                        if (!IN_FLIGHT.containsKey(v)) return;
-                        IN_FLIGHT.remove(v);
-                    }
-                    try {
-                        Canvas c = (Canvas) param.args[0];
-                        c.restore();                       // 还原坐标
-                        IosIconDrawer.drawIos(v, c);       // 原位画 iOS 样式
-                    } catch (Throwable ignore) {}
-                    IosIconDrawer.pending = null;
-                }
-            });
-            log(HK + "hookInPlace enabled: " + className);
-        } catch (Throwable t) {
-            hookErrors++;
-            log(HK + "hookInPlace fail " + className + ": " + t);
-        }
-    }
-
-    private void markFired(String hint) {
-        if ("BatteryIconView".equals(hint) && !logBatt) { logBatt = true; log(HK + "battery onDraw redraw fired"); }
-        if ("VivoMobileSignal".equals(hint) && !logSig) { logSig = true; log(HK + "signal onDraw redraw fired"); }
-    }
-
-    /** 时钟 iOS 化 + 隐藏通知图标区(保持 v3 已验证行为) */
-    private void applyIosStatusBar(View phoneSB) {
-        if (phoneSB.getTag(TAG_KEY_IOS) != null) return; // 幂等
-        int vc = 0;
-        try {
-            android.content.Context ctx = phoneSB.getContext();
-            int idClock = ctx.getResources().getIdentifier("clock", "id", PKG_SYSTEMUI);
-            View clock = phoneSB.findViewById(idClock);
-            if (clock instanceof android.widget.TextView) {
-                android.widget.TextView tv = (android.widget.TextView) clock;
-                tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-                tv.setTextSize(17f);
-                tv.setIncludeFontPadding(false);
-                tv.setEms(5);
-                vc++;
+    @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam pkg) {
+        if (!SYSTEM.equals(pkg.packageName) || !SYSTEM.equals(pkg.processName)) return;
+        ClassLoader cl = pkg.classLoader;
+        hook(cl, BAR, "onFinishInflate", after(p -> {
+            View root = (View) p.thisObject;
+            View clock = find(root, "clock");
+            if (clock instanceof TextView) {
+                root.setTag(CLOCK, clock);
+                styleClock((TextView) clock, true);
+                homeClock = new WeakReference<>((TextView) clock);
+                HomeStatus.bind(root, (TextView) clock);
+                syncStatus();
+                once("home clock styled");
             }
-            int idNotif = ctx.getResources().getIdentifier("notification_icon_area", "id", PKG_SYSTEMUI);
-            View notif = phoneSB.findViewById(idNotif);
-            if (notif != null) { notif.setVisibility(View.GONE); vc++; }
-            phoneSB.setTag(TAG_KEY_IOS, "applied");
-            log(HK + "applyIosStatusBar ok, changes=" + vc);
+            View notifications = find(root, "notification_icon_area");
+            if (notifications != null) notifications.setVisibility(View.GONE);
+        }));
+        hook(cl, SYSTEM + ".statusbar.policy.Clock", "onDensityOrFontScaleChanged", after(p -> {
+            TextView clock = (TextView) p.thisObject;
+            View root = statusBar(clock);
+            if (root != null && root.getTag(CLOCK) == clock) styleClock(clock, true);
+        }));
+        // OriginOS copies the text, typeface, tint and size, but not the text metrics.
+        hook(cl, "com.vivo.systemui.animation.header.VivoQsHeaderTransitionAnimationController",
+                "setFakeClockStyle", after(p -> {
+                    Object host = XposedHelpers.getObjectField(p.thisObject, "mHostClock");
+                    Object copy = XposedHelpers.getObjectField(p.thisObject, "mFakeClock");
+                    if (!(host instanceof TextView source) || source != homeClock.get()
+                            || !(copy instanceof TextView target) || target != find(target, "fake_bar_clock")) return;
+                    ClockFace.matchTransition(source, target);
+                    once("transition clock matched");
+                }));
+        // The plugin is loaded later with a different ClassLoader. Match its live
+        // clock and direct parent, never the lock screen clock or hidden host clock.
+        hook(cl, TextView.class.getName(), "onAttachedToWindow", after(p -> {
+            TextView clock = (TextView) p.thisObject;
+            String type = clock.getClass().getName();
+            if (HEADER_CLOCK.equals(type) || ControlCenter.LABEL.equals(type)) {
+                ClassLoader loader = clock.getClass().getClassLoader();
+                if (loader != null && loader != panelLoader) {
+                    panelLoader = loader;
+                    hook(loader, ControlCenter.LAYOUT, "onLayout", boolean.class, int.class, int.class,
+                            int.class, int.class, after(layout -> {
+                                String change = ControlCenter.apply((ViewGroup) layout.thisObject);
+                                if (change != null) once(change);
+                            }));
+                }
+            }
+            if (!HEADER_CLOCK.equals(type)) return;
+            clock.post(() -> {
+                try {
+                    if (!clock.isAttachedToWindow() || !(clock.getParent() instanceof View parent)
+                            || !HEADER.equals(parent.getClass().getName()) || clock.getId() == View.NO_ID
+                            || !"header_clock".equals(clock.getResources().getResourceEntryName(clock.getId()))) return;
+                    styleClock(clock, false);
+                    once("shade clock styled");
+                } catch (Throwable t) { failed("header clock", t); }
+            });
+        }));
+        hook(cl, NETWORK + "VivoNetworkSpeedView", "onAttachedToWindow", after(p -> {
+            View speed = (View) p.thisObject;
+            View root = statusBar(speed);
+            if (root == null) return;
+            if ("shade".equals(surface(root))) ControlHeader.bind(root);
+            speed.setVisibility(View.GONE);
+            once(surface(root) + " speed hidden");
+        }));
+        hook(cl, NETWORK + "VivoNetworkSpeedView", "isIconVisible", after(p -> {
+            if (statusBar((View) p.thisObject) != null) p.setResult(false);
+        }));
+
+        String policy = SYSTEM + ".statusbar.phone.PhoneStatusBarPolicy";
+        hook(cl, policy, "init", after(p -> {
+            Object controller = XposedHelpers.getObjectField(p.thisObject, "mLocationController");
+            locating = (boolean) XposedHelpers.callMethod(controller, "isLocationActive");
+            syncStatus();
+            once("location state initialized");
+        }));
+        hook(cl, policy, "onLocationActiveChanged", boolean.class, after(p -> {
+            locating = (boolean) p.args[0];
+            syncStatus();
+        }));
+        hook(cl, "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer", "onFinishInflate", after(p -> {
+            View plane = find((View) p.thisObject, "vivo_split_qs_airplane");
+            if (plane instanceof ImageView) plane.setTag(PLANE, Boolean.TRUE);
+            ControlHeader.bind(find((View) p.thisObject, "vivo_split_qs_status_icons_container"));
+        }));
+        hook(cl, NETWORK + "VivoVolteIcon", "updateMobileVolte", int.class, int.class, after(p -> {
+            View badge = (View) p.thisObject;
+            if (badge.getTag(ControlHeader.HD) == Boolean.TRUE) ControlHeader.collapseHd(badge);
+        }));
+        hook(cl, SYSTEM + ".statusbar.StatusBarIconView", "set", "com.android.internal.statusbar.StatusBarIcon", after(p -> {
+            View icon = (View) p.thisObject;
+            if (icon.getParent() instanceof ViewGroup group && group.getTag(HomeStatus.BOUND) != null) syncStatus();
+        }));
+        hook(cl, SYSTEM + ".statusbar.StatusBarIconView", "isIconVisible", after(p -> {
+            View icon = (View) p.thisObject;
+            if (HomeStatus.moved(icon)) p.setResult(false);
+        }));
+        hook(cl, SYSTEM + ".statusbar.StatusBarIconView", "onDraw", Canvas.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    ImageView icon = (ImageView) p.thisObject;
+                    if (!hasSize(icon) || icon.getDrawable() == null || XposedHelpers.callMethod(icon, "getNotification") != null) return;
+                    View root = statusBar(icon);
+                    if (root == null) return;
+                    // A newly arriving notification can temporarily animate all
+                    // status icons. The selected focus glyph belongs beside the
+                    // clock even while its source slot reports an alpha below 1.
+                    if (HomeStatus.moved(icon)) {
+                        p.setResult(null);
+                        return;
+                    }
+                    if (XposedHelpers.getFloatField(icon, "mIconAppearAmount") < .999f) return;
+                    StatusGlyph glyph = glyphOf(icon);
+                    if (glyph == null) return;
+                    int color = XposedHelpers.getIntField(icon, "mDecorColor");
+                    if (Color.alpha(color) == 0) color = clockTint(root);
+                    drawers.get().glyph((Canvas) p.args[0], icon, glyph, color);
+                    p.setResult(null);
+                    once(surface(root) + " glyph " + glyph.name());
+                } catch (Throwable t) { failed("status glyph", t); }
+            }
+        });
+        hook(cl, SYSTEM + ".statusbar.phone.StatusIconContainer", "calculateIconTranslations", after(p -> {
+            ViewGroup container = (ViewGroup) p.thisObject;
+            View root = statusBar(container);
+            if (container.getTag(HomeStatus.BOUND) != null) syncStatus();
+            if (root != null && NetworkRow.closeGap(container)) once(surface(root) + " SIM gap closed");
+        }));
+        // Both the regular and the theme update paths pass the actual level here.
+        hook(cl, NETWORK + "VivoMobileSignal", "setLevel", int.class, boolean.class, after(p -> {
+            int level = (int) p.args[0];
+            mark((View) p.thisObject, SIGNAL, level >= 0 && level <= 4 ? level : null);
+        }));
+        hook(cl, WIFI_TASK, "run", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                // run() clears this flag immediately after setImageResource().
+                try {
+                    if (XposedHelpers.getBooleanField(p.thisObject, "iconViewVisibleStateChanged"))
+                        p.setObjectExtra("iqoo.wifi.changed", Boolean.TRUE);
+                } catch (Throwable t) { failed("wifi flag", t); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || p.getObjectExtra("iqoo.wifi.changed") == null) return;
+                View icon = null;
+                try {
+                    icon = (View) XposedHelpers.getObjectField(p.thisObject, "$iconView");
+                    Object state = XposedHelpers.getObjectField(p.thisObject, "$iconState");
+                    int id = XposedHelpers.getIntField(state, "icon");
+                    String name = id == 0 ? "" : icon.getResources().getResourceEntryName(id);
+                    Integer level = switch (name) {
+                        case "vivo_wifi_signal_0" -> 0;
+                        case "vivo_wifi_signal_1" -> 1;
+                        case "vivo_wifi_signal_2" -> 2;
+                        case "vivo_wifi_signal_3" -> 3;
+                        default -> null;
+                    };
+                    mark(icon, WIFI, level);
+                } catch (Throwable t) {
+                    if (icon != null) mark(icon, WIFI, null);
+                    failed("wifi resource", t);
+                }
+            }
+        });
+        // AnimatedImageView inherits onDraw. Unrelated images only need tag checks.
+        hook(cl, ImageView.class.getName(), "onDraw", Canvas.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                ImageView icon = (ImageView) p.thisObject;
+                if (icon.getTag(PLANE) == Boolean.TRUE) {
+                    try {
+                        View root = statusBar(icon);
+                        if (root != null && hasSize(icon) && icon.getDrawable() != null) {
+                            drawers.get().glyph((Canvas) p.args[0], icon, StatusGlyph.AIRPLANE, clockTint(root));
+                            p.setResult(null);
+                        }
+                    } catch (Throwable t) { failed("shade plane", t); }
+                    return;
+                }
+                if (icon.getTag(NetworkRow.SUPPRESS) == Boolean.TRUE) {
+                    p.setResult(null);
+                    return;
+                }
+                Object signal = icon.getTag(SIGNAL);
+                Object wifi = icon.getTag(WIFI);
+                if (!(signal instanceof Integer) && !(wifi instanceof Integer)) return;
+                try {
+                    View root = statusBar(icon);
+                    if (root == null || icon.getDrawable() == null || !hasSize(icon)) return;
+                    Canvas canvas = (Canvas) p.args[0];
+                    int save = canvas.save();
+                    try {
+                        if (icon.getTag(NetworkRow.COMBINED) instanceof Integer pair) {
+                            drawers.get().dualSignal(canvas, icon, pair / 5, pair % 5, clockTint(root));
+                            once(surface(root) + " dual signal drawn");
+                        } else if (icon.getTag(NetworkRow.TYPE) instanceof Drawable type && !type.getBounds().isEmpty()) {
+                            drawers.get().networkType(canvas, icon, type);
+                            once(surface(root) + " network type drawn");
+                        } else if (signal instanceof Integer) drawers.get().signal(canvas, icon, (int) signal, clockTint(root));
+                        else drawers.get().wifi(canvas, icon, (int) wifi, clockTint(root));
+                    } finally { canvas.restoreToCount(save); }
+                    p.setResult(null);
+                    once(surface(root) + (signal != null ? " signal drawn" : " wifi drawn"));
+                } catch (Throwable t) { failed("network icon", t); }
+            }
+        });
+        hook(cl, "com.vivo.systemui.battery.VivoBatteryIconBaseView", "onAttachedToWindow", after(p -> {
+            View icon = (View) p.thisObject;
+            if (BATTERY.equals(icon.getClass().getName()) && statusBar(icon) != null) sizeBattery(icon);
+        }));
+        hook(cl, SYSTEM + ".battery.BatteryMeterView", "scaleBatteryMeterViews", after(p -> refreshMeter((View) p.thisObject)));
+        hook(cl, BATTERY, "onDraw", Canvas.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                ImageView icon = (ImageView) p.thisObject;
+                View root = statusBar(icon);
+                if (root == null || !hasSize(icon)) return;
+                boolean drawn = false;
+                try {
+                    int level = XposedHelpers.getIntField(icon, "mBatteryLevel");
+                    if (level < 0 || level > 100 || XposedHelpers.getBooleanField(icon, "mIsBatteryStateUnknown")) return;
+                    boolean charging = XposedHelpers.getBooleanField(icon, "mInCharge")
+                            && XposedHelpers.getBooleanField(icon, "mCharging");
+                    Object chargeMode = XposedHelpers.getObjectField(icon, "mBatteryChargeMode");
+                    String mode = String.valueOf(chargeMode);
+                    boolean fastCharging = charging && (mode.endsWith("FLASH_CHARGE_MODE")
+                            || mode.endsWith("ENGINE_CHARGE_MODE"));
+                    boolean saver = XposedHelpers.getBooleanField(icon, "mIsPowerSave");
+                    int tint = batteryTint(root, icon);
+                    Canvas canvas = (Canvas) p.args[0];
+                    int save = canvas.save();
+                    try { drawers.get().battery(canvas, icon, level, charging, fastCharging, saver, tint); }
+                    finally { canvas.restoreToCount(save); }
+                    p.setResult(null);
+                    drawn = true;
+                    once(surface(root) + " battery drawn");
+                    once(surface(root) + " charge mode " + mode);
+                    if (fastCharging) once(surface(root) + " fast charge bolt drawn");
+                } catch (Throwable t) { failed("battery icon", t); }
+                finally {
+                    icon.setTag(INNER_DRAWN, drawn ? Boolean.TRUE : null);
+                    if (icon.getParent() instanceof View meter) syncPercent(meter, icon, drawn);
+                }
+            }
+        });
+        // The meter can recreate its external label without redrawing the image.
+        hook(cl, SYSTEM + ".battery.BatteryMeterView", "updateShowPercent", after(p -> refreshMeter((View) p.thisObject)));
+        hook(cl, SYSTEM + ".battery.BatteryMeterView", "updatePercentText", after(p -> refreshMeter((View) p.thisObject)));
+        hook(cl, "com.vivo.systemui.battery.VivoBatteryMeterView", "updateBatteryStyle", after(p -> refreshMeter((View) p.thisObject)));
+        log(errors == 0 ? "all hooks registered" : "registration failures=" + errors);
+    }
+
+    static StatusGlyph glyphOf(View icon) {
+        Object info = XposedHelpers.callMethod(icon, "getStatusBarIcon");
+        if (info == null || !(XposedHelpers.getObjectField(info, "icon") instanceof Icon res)
+                || res.getType() != Icon.TYPE_RESOURCE || !SYSTEM.equals(res.getResPackage())) return null;
+        return StatusGlyph.forResource(icon.getResources().getResourceEntryName(res.getResId()));
+    }
+
+    private void syncStatus() {
+        TextView clock = homeClock.get();
+        if (clock == null || !(clock.getTag(HomeStatus.BOUND) instanceof HomeStatus row) || row.pending) return;
+        row.pending = true;
+        clock.post(() -> {
+            row.pending = false;
+            try {
+                if (homeClock.get() != clock || !clock.isAttachedToWindow()) return;
+                StatusGlyph shown = row.update(locating);
+                if (shown != null) once("home clock indicator " + shown);
+            } catch (Throwable t) { failed("clock indicator", t); }
+        });
+    }
+
+    private void sizeBattery(View icon) {
+        ViewGroup.LayoutParams params = icon.getLayoutParams();
+        if (params == null) return;
+        float density = icon.getResources().getDisplayMetrics().density;
+        int width = BatteryFace.slotWidth(density), height = BatteryFace.slotHeight(density);
+        if (params.width == width && params.height == height) return;
+        params.width = width;
+        params.height = height;
+        icon.setLayoutParams(params);
+        once("battery slot " + width + "x" + height);
+    }
+
+    private void refreshMeter(View meter) {
+        if (statusBar(meter) == null) return;
+        View icon = (View) XposedHelpers.getObjectField(meter, "mBatteryIconView");
+        if (icon != null && BATTERY.equals(icon.getClass().getName())) {
+            sizeBattery(icon);
+            icon.invalidate();
+        }
+        syncPercent(meter, icon, hasInnerNumber(icon));
+    }
+
+    private static boolean hasInnerNumber(View icon) {
+        return icon != null && icon.getTag(INNER_DRAWN) == Boolean.TRUE && icon.getVisibility() == View.VISIBLE;
+    }
+
+    private void syncPercent(View meter, View icon, boolean hide) {
+        // Only collapse a label after its replacement was painted. Never change
+        // settings or force the native mPercentInner field. Layout changes are posted.
+        try {
+            if (meter.getTag(WATCH_METER) == null) {
+                View.OnLayoutChangeListener watcher = (v, l, t, r, b, ol, ot, or, ob) -> {
+                    try {
+                        View current = (View) XposedHelpers.getObjectField(v, "mBatteryIconView");
+                        syncPercent(v, current, hasInnerNumber(current));
+                    } catch (Throwable e) { failed("meter layout", e); }
+                };
+                meter.setTag(WATCH_METER, watcher);
+                meter.addOnLayoutChangeListener(watcher);
+            }
+            View label = (View) XposedHelpers.getObjectField(meter, "mBatteryPercentView");
+            if (label == null || (hide ? label.getVisibility() != View.VISIBLE : label.getTag(HIDDEN_PERCENT) == null)) return;
+            meter.post(() -> {
+                try {
+                    if (label.getParent() != meter || XposedHelpers.getObjectField(meter, "mBatteryIconView") != icon) return;
+                    if (hide != hasInnerNumber(icon)) return;
+                    if (hide && statusBar(meter) != null && label.getVisibility() == View.VISIBLE) {
+                        label.setTag(HIDDEN_PERCENT, Boolean.TRUE);
+                        label.setVisibility(View.GONE);
+                    } else if (!hide && label.getTag(HIDDEN_PERCENT) != null) {
+                        label.setTag(HIDDEN_PERCENT, null);
+                        label.setVisibility(View.VISIBLE);
+                    }
+                } catch (Throwable t) { failed("battery label", t); }
+            });
+        } catch (Throwable t) { failed("battery label", t); }
+    }
+
+    private static void styleClock(TextView clock, boolean compact) {
+        Typeface font = Build.VERSION.SDK_INT >= 28
+                ? Typeface.create(Typeface.SANS_SERIF, 650, false) : Typeface.DEFAULT_BOLD;
+        clock.setTypeface(font);
+        clock.setFontFeatureSettings("'tnum' 1, 'kern' 0");
+        clock.setLetterSpacing(0f);
+        if (compact) {
+            clock.setTextSize(16.5f);
+            clock.setIncludeFontPadding(false);
+            clock.setSingleLine(true);
+        }
+        ClockFace.install(clock);
+    }
+
+    private void mark(View view, int key, Integer level) {
+        if (java.util.Objects.equals(view.getTag(key), level)) return;
+        view.setTag(key, level);
+        if (level != null && view.getTag(NETWORK_ROW) == null) {
+            View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {
+                    try {
+                        View root = statusBar(v);
+                        if (root != null) NetworkRow.watch(root, v, key == WIFI);
+                    } catch (Throwable t) { failed("network row", t); }
+                }
+                @Override public void onViewDetachedFromWindow(View v) { NetworkRow.detach(v); }
+            };
+            view.setTag(NETWORK_ROW, listener);
+            view.addOnAttachStateChangeListener(listener);
+            if (view.isAttachedToWindow()) listener.onViewAttachedToWindow(view);
+        }
+        view.invalidate();
+    }
+
+    private static boolean hasSize(View icon) { return icon.getWidth() > 0 && icon.getHeight() > 0; }
+
+    private static int batteryTint(View root, ImageView icon) {
+        if (root.getTag(CLOCK) instanceof TextView clock) {
+            if (icon.getTag(CLOCK_TINT_WATCH) == null && icon.isAttachedToWindow()) {
+                ClockTintWatch watch = new ClockTintWatch(clock, icon);
+                icon.setTag(CLOCK_TINT_WATCH, watch);
+            }
+            int color = clock.getCurrentTextColor();
+            if (Color.alpha(color) != 0) return color;
+        }
+        int nativeColor = XposedHelpers.getIntField(icon, "mTextColor");
+        return Color.alpha(nativeColor) == 0 ? Color.WHITE : nativeColor;
+    }
+
+    // A clock tint change can happen without any battery event. Invalidate only
+    // the meter, on the same traversal, and release the listener on detach.
+    private static final class ClockTintWatch implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+        final TextView clock;
+        final View icon;
+        int last;
+
+        ClockTintWatch(TextView clock, View icon) {
+            this.clock = clock;
+            this.icon = icon;
+            last = clock.getCurrentTextColor();
+            icon.addOnAttachStateChangeListener(this);
+            icon.getViewTreeObserver().addOnPreDrawListener(this);
+        }
+
+        @Override public boolean onPreDraw() {
+            int color = clock.getCurrentTextColor();
+            if (color != last) {
+                last = color;
+                icon.invalidate();
+            }
+            return true;
+        }
+
+        @Override public void onViewDetachedFromWindow(View v) {
+            ViewTreeObserver tree = v.getViewTreeObserver();
+            if (tree.isAlive()) tree.removeOnPreDrawListener(this);
+            v.removeOnAttachStateChangeListener(this);
+            v.setTag(CLOCK_TINT_WATCH, null);
+        }
+
+        @Override public void onViewAttachedToWindow(View v) { }
+    }
+
+    private static int clockTint(View root) {
+        Object clock = root.getTag(CLOCK);
+        return clock instanceof TextView ? ((TextView) clock).getCurrentTextColor() : Color.WHITE;
+    }
+
+    static View find(View root, String name) {
+        int id = root.getResources().getIdentifier(name, "id", SYSTEM);
+        return id == 0 ? null : root.findViewById(id);
+    }
+
+    static String surface(View root) {
+        String type = root.getClass().getName();
+        return BAR.equals(type) ? "home" : LOCK.equals(type) ? "lock" : "shade";
+    }
+
+    private View statusBar(View view) {
+        if (splitIconsId == 0) {
+            int id = view.getResources().getIdentifier("vivo_split_qs_status_icons_container", "id", SYSTEM);
+            splitIconsId = id == 0 ? View.NO_ID : id;
+        }
+        while (view != null) {
+            String type = view.getClass().getName();
+            if (BAR.equals(type) || LOCK.equals(type)) return view;
+            if (splitIconsId != View.NO_ID && view.getId() == splitIconsId
+                    && "androidx.constraintlayout.widget.ConstraintLayout".equals(type)) return view;
+            view = view.getParent() instanceof View ? (View) view.getParent() : null;
+        }
+        return null;
+    }
+
+    private interface Action { void run(XC_MethodHook.MethodHookParam param); }
+
+    private XC_MethodHook after(Action action) {
+        return new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable()) return;
+                try { action.run(p); } catch (Throwable t) { failed(p.method.getName(), t); }
+            }
+        };
+    }
+
+    private void hook(ClassLoader cl, String owner, String name, Object... args) {
+        try {
+            if (XposedHelpers.findAndHookMethod(owner, cl, name, args) == null)
+                throw new IllegalStateException("empty registration");
         } catch (Throwable t) {
-            log(HK + "applyIosStatusBar failed: " + t);
+            errors++;
+            log("hook failed " + owner + "." + name + ": " + t);
         }
     }
 
-    static void log(String msg) {
-        try {
-            XposedBridge.log(TAG + " " + msg);
-        } catch (Throwable t) {
-            android.util.Log.d(TAG, msg);
-        }
-    }
+    private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
+    private synchronized void once(String message) { if (logged.add(message)) log(message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v15] " + message); }
 }
