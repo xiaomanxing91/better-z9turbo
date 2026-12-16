@@ -32,6 +32,20 @@ final class ControlPages {
     private ControlCenter.ConnectionCard connection;
     private CardTransform transform;
     private MusicPage player;
+    private CustomControls connectionPage;
+    private boolean connectionHeld;
+    private final Runnable openConnection = () -> {
+        if (this.showing && !this.exiting && this.page == FAVORITES && this.musicOverlay == null) {
+            cancelConnectionTouch();
+            connectionHeld = true; select(CONNECTIONS, true);
+        }
+    };
+    private FrameLayout musicOverlay;
+    private View musicScrim, musicAnchor, blurredContent;
+    private MusicPage enlarged;
+    private ValueAnimator musicMotion;
+    private float musicProgress;
+    private boolean musicClosing;
     private CustomControls custom;
     private View hiddenScroller;
     private boolean customChecked;
@@ -157,37 +171,57 @@ final class ControlPages {
         return panel.getTag(BOUND) instanceof ControlPages p && p.filterTouch(event);
     }
 
+    private void cancelConnectionTouch() {
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        try { panel.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+    }
+
     private boolean filterTouch(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            panel.removeCallbacks(openConnection);
+            connectionHeld = false;
             outside = false;
+            if (musicOverlay != null) return false;
             if (!showing || exiting || pull < .99f) return false;
             float x = event.getRawX(), y = event.getRawY();
             // Treat the whole mini grid as one entry even during the first layout
             // or if a tile's press animation temporarily raises its drawing order.
             opening = page == FAVORITES && connection != null && connection.ready()
                     && hit(connection.smallEntry, x, y, false);
-            musicEntry = page == FAVORITES && hit(mediaContent, x, y, false)
-                    && !MusicPage.hitsControl(mediaContent, x, y);
+            if (page == FAVORITES && connection != null && connection.ready()
+                    && hit(connection.card, x, y, false)) {
+                downX=x; downY=y;
+                panel.postDelayed(openConnection, ViewConfiguration.getLongPressTimeout());
+            }
+            View anchor = musicAnchor();
+            musicEntry = page == FAVORITES && hit(anchor, x, y, false)
+                    && !(anchor instanceof MusicPage card ? card.hitsPlayback(x, y)
+                    : MusicPage.hitsControl(anchor, x, y));
             boolean pageReady = pending < 0 && opacity * scrubAlpha > .95f
                     && !chrome.rail.scrubbing && chrome.rail.handoff == null;
             if (page == FAVORITES && !opening && !musicEntry && pageReady) return false;
             // Let the real tile or media control receive DOWN, MOVE and UP unchanged.
-            if (chrome.hits(x, y) || (pageReady
-                    && (page == CONNECTIONS && connection != null && connection.hitsOpenButton(x, y)
-                    || page == MUSIC && hit(player, x, y, false)))) return false;
+            if (!musicEntry && (chrome.hits(x, y) || (pageReady
+                    && (page == CONNECTIONS && connection != null && hit(connectionPage, x, y, false)
+                    || page == MUSIC && hit(player, x, y, false))))) return false;
             outside = true;
             outsideTap = pageReady;
             downX = x; downY = y;
             return true;
         }
+        if (action != MotionEvent.ACTION_MOVE || Math.hypot(event.getRawX()-downX,event.getRawY()-downY)>chrome.slop)
+            panel.removeCallbacks(openConnection);
+        if (connectionHeld) { if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) { connectionHeld=false; outside=false; } return true; }
         if (!outside) return false;
         if (action == MotionEvent.ACTION_POINTER_DOWN || (action == MotionEvent.ACTION_MOVE
                 && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > chrome.slop)) outsideTap = false;
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             outside = false;
             if (action == MotionEvent.ACTION_UP && outsideTap && showing) {
-                if (musicEntry && page == FAVORITES) select(MUSIC, true);
+                if (musicEntry && page == FAVORITES) expandMusic();
+                else if (page == MUSIC) closeShade();
                 else if (opening && page == FAVORITES && connection != null && connection.ready())
                     connection.smallEntry.performClick();
                 else if (!opening) select(FAVORITES, true);
@@ -359,11 +393,12 @@ final class ControlPages {
                 chrome.measurePlayer(chrome.getWidth(), chrome.getHeight());
                 chrome.placePlayer();
             } else {
-                card = connection.card;
-                if (card.getWidth() <= 0 || !card.isShown()) { clearPage(true); return; }
-                transform = new CardTransform(card);
-                connection.expand(true);
-                if (!connection.expanded) { clearPage(true); return; }
+                connectionPage = new CustomControls(panel.getContext(), ControlLayout.connections());
+                connectionPage.styleConnections();
+                if (!connectionPage.populate(grid, connection, null, grid.getWidth(),
+                        chrome.getHeight()-cardTop()-chrome.dp(45))) { clearPage(true); return; }
+                chrome.addView(connectionPage,0);
+                chrome.placeConnections();
             }
             for (int i = 0; i < grid.getChildCount(); i++) {
                 View child = grid.getChildAt(i);
@@ -401,7 +436,7 @@ final class ControlPages {
 
     private void applyContentFrame() {
         float contentAlpha = opacity * scrubAlpha;
-        View target = page == MUSIC ? player : custom != null && custom.isShown() ? custom : scroller;
+        View target = page == MUSIC ? player : page == CONNECTIONS ? connectionPage : custom != null && custom.isShown() ? custom : scroller;
         if (contentTarget != target) restoreContent();
         if (scale == 1f && contentAlpha == 1f) restoreContent();
         else if (target != null) {
@@ -477,11 +512,14 @@ final class ControlPages {
     }
 
     private void clearPage(boolean restoreScroll) {
+        panel.removeCallbacks(openConnection);
+        removeMusicOverlay();
         resetMotion();
         releasePage(restoreScroll);
     }
 
     private void releasePage(boolean restoreScroll) {
+        if(connectionPage!=null){chrome.removeView(connectionPage);connectionPage=null;}
         if (page == MUSIC && player != null) player.hide();
         if (transform != null) { transform.restore(); transform = null; }
         if (connection != null) connection.expand(false);
@@ -492,6 +530,100 @@ final class ControlPages {
         if (page != FAVORITES && restoreScroll && scroller != null) scroller.scrollTo(0, savedY);
         page = FAVORITES;
         chrome.sync();
+    }
+
+    private View musicAnchor() {
+        return custom != null && custom.isShown() ? custom.musicCard() : mediaContent;
+    }
+
+    private void closeShade() {
+        for (View v = panel; v != null; v = v.getParent() instanceof View p ? p : null) {
+            if (!WINDOW.equals(v.getClass().getName())) continue;
+            try { XposedHelpers.callMethod(v, "collapseVivoQSCenterView", true); }
+            catch (Throwable t) { unavailable("暂时无法收起控制中心"); }
+            return;
+        }
+    }
+
+    private void expandMusic() {
+        View anchor = musicAnchor();
+        if (musicOverlay != null || anchor == null || anchor.getWidth() <= 0 || grid == null) return;
+        musicAnchor = anchor;
+        musicOverlay = new FrameLayout(panel.getContext());
+        musicScrim = new View(panel.getContext());
+        musicScrim.setBackgroundColor(0x99000000);
+        musicScrim.setContentDescription("收回音乐播放器");
+        musicScrim.setOnClickListener(v -> animateMusic(false));
+        musicOverlay.addView(musicScrim, new FrameLayout.LayoutParams(-1,-1));
+        enlarged = new MusicPage(panel.getContext());
+        int width = grid.getWidth();
+        int height = Math.max(1, Math.min(panel.getHeight() - chrome.dp(72), width + chrome.dp(165)));
+        var params = new FrameLayout.LayoutParams(width,height,android.view.Gravity.CENTER);
+        musicOverlay.addView(enlarged,params);
+        enlarged.show(mediaContent);
+        panel.addView(musicOverlay,new FrameLayout.LayoutParams(-1,-1));
+        musicOverlay.setElevation(chrome.dp(12));
+        blurredContent = chrome.nativeContent;
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            var effect = android.graphics.RenderEffect.createBlurEffect(chrome.dp(12), chrome.dp(12), android.graphics.Shader.TileMode.CLAMP);
+            chrome.setRenderEffect(effect);
+            if (blurredContent != null && blurredContent != panel) blurredContent.setRenderEffect(effect);
+        }
+        int w=panel.getWidth(), h=panel.getHeight();
+        measureExact(musicOverlay,w,h);
+        position(musicOverlay,0,0,w,h);
+        musicProgress=0f;
+        drawMusicFrame();
+        animateMusic(true);
+    }
+
+    private void drawMusicFrame() {
+        if (enlarged == null || musicAnchor == null) return;
+        int[] a=new int[2], b=new int[2];
+        musicAnchor.getLocationInWindow(a); panel.getLocationInWindow(b);
+        float p=musicProgress;
+        enlarged.setPivotX(0); enlarged.setPivotY(0);
+        enlarged.setScaleX(mix(musicAnchor.getWidth()/(float)Math.max(1,enlarged.getWidth()),1,p));
+        enlarged.setScaleY(mix(musicAnchor.getHeight()/(float)Math.max(1,enlarged.getHeight()),1,p));
+        enlarged.setTranslationX((a[0]-b[0]-enlarged.getLeft())*(1-p));
+        enlarged.setTranslationY((a[1]-b[1]-enlarged.getTop())*(1-p));
+        musicScrim.setAlpha(PageMotion.clamp(p));
+    }
+
+    private void animateMusic(boolean open) {
+        if (musicOverlay == null || (!open && musicClosing)) return;
+        musicClosing = !open;
+        if (musicMotion != null) { ValueAnimator previous=musicMotion; musicMotion=null; previous.cancel(); }
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            if (!open) removeMusicOverlay(); else { musicProgress=1; drawMusicFrame(); }
+            return;
+        }
+        float start=musicProgress, end=open?1f:0f;
+        ValueAnimator motion=ValueAnimator.ofFloat(0f,1f);
+        musicMotion=motion;
+        motion.setDuration(open?430:340);
+        motion.setInterpolator(new LinearInterpolator());
+        motion.addUpdateListener(v->{ musicProgress=mix(start,end,PageMotion.shadeSpring(v.getAnimatedFraction())); drawMusicFrame(); });
+        motion.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator ignored) {
+                if (musicMotion != motion) return;
+                musicMotion=null;
+                if (!open) removeMusicOverlay();
+            }
+        });
+        motion.start();
+    }
+
+    private void removeMusicOverlay() {
+        if (musicOverlay == null) return;
+        if (musicMotion != null) { ValueAnimator previous=musicMotion; musicMotion=null; previous.cancel(); }
+        enlarged.hide();
+        panel.removeView(musicOverlay);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            chrome.setRenderEffect(null);
+            if (blurredContent != null && blurredContent != panel) blurredContent.setRenderEffect(null);
+        }
+        musicOverlay=null; enlarged=null; musicAnchor=null; blurredContent=null; musicScrim=null;
     }
 
     private void openEditor() {
@@ -665,7 +797,7 @@ final class ControlPages {
             // The button views live in the moving panel, while the status row is hosted by
             // its sibling. Drive both in window space from the same native pull height.
             float shift = PageMotion.headerOffset(pull, Math.max(dp(56), cardTop() * .91f));
-            float topAlpha = PageMotion.headerAlpha(pull, preview);
+            float topAlpha = PageMotion.shadeHeaderAlpha(pull, preview);
             if (exiting && pull == 1f) topAlpha *= alpha;
             float nativeShift = statusBaseShift(panel.getParent());
             float buttonShift = shift + nativeShift - panel.getTranslationY();
@@ -680,6 +812,7 @@ final class ControlPages {
             if (header != null && status.isAttachedToWindow()) header.follow(shift + gap, topAlpha);
             shiftPage(gap);
             if (custom != null) move(custom, gap);
+            if (connectionPage != null) move(connectionPage, gap);
             move(rail, gap);
             float reveal = PageMotion.serviceReveal(pull, presence);
             float labelAlpha = topAlpha * reveal;
@@ -785,6 +918,7 @@ final class ControlPages {
         }
 
         void restoreHeader() {
+            removeMusicOverlay();
             hideCustom();
             if (header != null) header.restore();
             if (service != null) service.restore();
@@ -843,6 +977,13 @@ final class ControlPages {
             measureExact(player, Math.max(1, width), Math.max(1, Math.min(height, width + dp(255))));
         }
 
+        void placeConnections() {
+            if(connectionPage==null || grid==null)return;
+            connectionPage.measure(MeasureSpec.makeMeasureSpec(grid.getWidth(),MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(Math.max(1,getHeight()-cardTop()-dp(45)),MeasureSpec.AT_MOST));
+            int w=connectionPage.getMeasuredWidth(),h=connectionPage.getMeasuredHeight();
+            position(connectionPage,(getWidth()-w)/2,cardTop(),w,h);
+        }
         void placePlayer() {
             if (player == null || page != MUSIC) return;
             int w = player.getMeasuredWidth(), h = player.getMeasuredHeight();
@@ -869,6 +1010,7 @@ final class ControlPages {
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
             placePlayer();
             placeCustom();
+            placeConnections();
             alignHeader();
             if (showing) followPanel();
         }

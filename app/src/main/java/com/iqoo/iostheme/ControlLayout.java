@@ -19,11 +19,19 @@ final class ControlLayout {
     static final String PRESET = "1;music,0,4;wifi,8,2;cellular,10,2;offline,12,2;bluetooth,14,2;brightness,16,1;"
             + "portrait_mode,17,1;lower_power_mode,18,1;volume,19,1;flashlight,21,1;calculator,22,1;"
             + "location,24,1;screen_record,25,1;night_mode,26,1;camera,27,1";
-    record Slot(String id, int cell, int w) {
+    static ControlLayout connections() {
+        ControlLayout layout = new ControlLayout();
+        layout.items.addAll(java.util.List.of(new Slot("offline",0,4), new Slot("wifi",4,2,true),
+                new Slot("vivo_share",6,2,true), new Slot("cellular",12,2,true), new Slot("bluetooth",14,2,true),
+                new Slot("hotspot",20,4), new Slot("vpn",24,4)));
+        return layout;
+    }
+    record Slot(String id, int cell, int w, boolean square) {
+        Slot(String id, int cell, int w) { this(id,cell,w,false); }
         int x() { return cell % 4; }
         int y() { return cell / 4; }
         boolean slider() { return id.equals("brightness") || id.equals("volume"); }
-        int h() { return slider() || id.equals("music") ? 2 : 1; }
+        int h() { return square || slider() || id.equals("music") ? 2 : 1; }
         boolean valid() {
             return names.containsKey(id) && cell >= 0 && cell < ROWS*4 && x()+w <= 4 && y()+h() <= ROWS
                     && (slider() ? w==1 : id.equals("music") ? w==2 || w==4 : w==1 || w==2);

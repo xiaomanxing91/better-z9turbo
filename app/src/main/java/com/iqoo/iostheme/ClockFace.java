@@ -39,7 +39,6 @@ final class ClockFace implements TransformationMethod {
     }
 
     static void compact(TextView clock) {
-        clock.setTextSize(16.5f);
         clock.setIncludeFontPadding(false);
         clock.setSingleLine(true);
         // Keep the status drawable in the same measured line. Repeated font

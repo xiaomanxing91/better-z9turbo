@@ -114,6 +114,12 @@ final class MusicPage extends ViewGroup {
         });
     }
 
+    boolean hitsPlayback(float x, float y) {
+        for (View v : new View[]{previous, toggle, next, seek})
+            if (ControlPages.hit(v, x, y, false)) return true;
+        return false;
+    }
+
     private boolean compactCard;
 
     void compact() {

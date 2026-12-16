@@ -11,6 +11,15 @@ final class PageMotion {
         return x * x * (3f - 2f * x);
     }
 
+    static float shadeSpring(float fraction) {
+        double t = 6.8 * clamp(fraction);
+        return (float) ((1 - (1 + t) * Math.exp(-t)) / (1 - 7.8 * Math.exp(-6.8)));
+    }
+
+    static float shadeHeaderAlpha(float pull, float held) {
+        return ease((pull - .12f) / .78f) * (1f - clamp(held));
+    }
+
     static float headerOffset(float pull, float travel) { return -travel * (1f - clamp(pull)); }
 
     static float headerAlpha(float pull, float held) { return ease(pull * 1.75f) * (1f - clamp(held)); }

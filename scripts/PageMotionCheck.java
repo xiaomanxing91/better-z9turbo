@@ -47,6 +47,10 @@ public final class PageMotionCheck {
             float peak = 0f;
             for (int f = 0; f <= hz; f++) {
                 float t = (float) f / hz;
+                float shade = PageMotion.shadeSpring(t);
+                check(shade >= 0 && shade <= 1, "shade overshot endpoint");
+                if (f > 0) check(shade > PageMotion.shadeSpring((f - 1f) / hz), "shade reversed or stalled");
+                check(PageMotion.shadeHeaderAlpha(.1f, 0) == 0, "icons visible at close handoff");
                 float spring = PageMotion.spring(t);
                 check(spring >= 0 && spring <= 1.05f, "excess bounce");
                 peak = Math.max(peak, spring);

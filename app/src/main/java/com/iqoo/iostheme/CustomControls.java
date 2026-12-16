@@ -9,7 +9,13 @@ import de.robv.android.xposed.XposedHelpers;
 final class CustomControls extends FrameLayout {
     private final ControlLayout layout;
     private int rows, unavailable;
+    private boolean connectionStyle;
+    void styleConnections() { connectionStyle=true; }
     boolean hasUnavailable() { return unavailable > 0; }
+    MusicPage musicCard() {
+        for (int i=0;i<getChildCount();i++) if (getChildAt(i) instanceof MusicPage card) return card;
+        return null;
+    }
     int rows() { return rows; }
     CustomControls(android.content.Context context, ControlLayout layout) {
         super(context); this.layout=layout;
@@ -31,7 +37,7 @@ final class CustomControls extends FrameLayout {
             if(s.id().equals("music")&&media!=null){
                 bound++; MusicPage music=new MusicPage(getContext());music.compact();music.show(media);v=music;
             }else{
-                if(source==null) unavailable++; else bound++;
+                if(source==null && !s.id().equals("vpn")) unavailable++; else bound++;
                 v=new Tile(s,source);
             }
             var p = new FrameLayout.LayoutParams(s.w()*unit-2*gap, s.h()*unit-2*gap);
@@ -57,18 +63,54 @@ final class CustomControls extends FrameLayout {
     }
     private final class Tile extends View {
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        Tile(ControlLayout.Slot s,View v){super(CustomControls.this.getContext());source=v;slot=s;setContentDescription(ControlLayout.names.get(s.id()));setFocusable(true);setEnabled(source!=null);if(source==null)return;setOnClickListener(w->source.performClick());setOnLongClickListener(w->source.performLongClick());}
+        Tile(ControlLayout.Slot s,View v){super(CustomControls.this.getContext());source=v;slot=s;setContentDescription(name());setFocusable(true);if (s.id().equals("vpn")) {
+                setOnClickListener(w->{try{getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}});
+                return;
+            }
+            setEnabled(source!=null);if(source==null)return;setOnClickListener(w->source.performClick());setOnLongClickListener(w->source.performLongClick());}
+        String name(){return slot.id().equals("vpn")?"VPN":ControlLayout.names.get(slot.id());}
         @Override public boolean onTouchEvent(MotionEvent e){if(source==null||!slot.slider())return super.onTouchEvent(e);
             MotionEvent mapped=MotionEvent.obtain(e);Matrix m=new Matrix();m.setScale(source.getWidth()/(float)getWidth(),source.getHeight()/(float)getHeight());mapped.transform(m);try{return source.dispatchTouchEvent(mapped);}finally{mapped.recycle();}}
         @Override protected void onDraw(Canvas c){
-            if(source!=null&&isShown()) postInvalidateDelayed(250);
+            if((source!=null||slot.id().equals("vpn"))&&isShown()) postInvalidateDelayed(250);
             float h=getHeight(),w=getWidth(),u=Math.min(h,w);int state=0;String detail=source==null?"不可用":"";
             try{Object s=source==null?null:XposedHelpers.getObjectField(source,"mQSTileState");if(s!=null){state=XposedHelpers.getIntField(s,"state");Object secondary=XposedHelpers.getObjectField(s,"secondaryLabel");if(secondary instanceof CharSequence t)detail=t.toString();}}catch(RuntimeException ignored){}
             if(source!=null&&slot.slider()&&source.getWidth()>0&&source.getHeight()>0){int save=c.save();c.scale(w/source.getWidth(),h/source.getHeight());source.draw(c);c.restoreToCount(save);return;}
-            boolean on=state==2;int ink=on?0xff17171a:0xfff7f7fa;
+            if(slot.id().equals("vpn")) {
+                detail="不可用";
+                try {
+                    var cm=getContext().getSystemService(android.net.ConnectivityManager.class);
+                    if(cm!=null) {
+                        state=1;
+                        for(var network:cm.getAllNetworks()) {
+                            var caps=cm.getNetworkCapabilities(network);
+                            if(caps!=null&&caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)){state=2;break;}
+                        }
+                        detail=state==2?"已连接":"未连接";
+                    }
+                }catch(RuntimeException ignored){}
+            }
+            boolean on=state==2;
+            if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on?0xff17171a:0xfff7f7fa;
             p.setStyle(Paint.Style.FILL);p.setColor(on?0xfff5f5f7:0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
             ControlSymbol glyph=switch(slot.id()){case "music"->ControlSymbol.MUSIC;case "brightness"->ControlSymbol.SUN;case "volume"->ControlSymbol.SPEAKER;default->ControlSymbol.forSpec(slot.id());};if(glyph!=null)glyph.paint(c,p,path,slot.w()==1?w/2:u/2,h/2,u*.46f,on?switch(slot.id()){case "wifi","bluetooth"->0xff3696ea;case "cellular"->0xff46b85e;case "offline"->0xffff8b37;default->ink;}:ink,on);
             if(slot.w()>1){float x=u*.87f;p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setTextSize(u*.18f);String name=ControlLayout.names.get(slot.id());c.drawText(name,x,h*.46f,p);p.setAlpha(161);p.setTextSize(u*.16f);if(detail.trim().isEmpty()&&state!=0)detail=on?"打开":"关闭";c.drawText(TextUtils.ellipsize(detail,new android.text.TextPaint(p),Math.max(0,w-x-u*.14f),TextUtils.TruncateAt.END).toString(),x,h*.68f,p);}
+        }
+        private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
+            boolean square=slot.square();float u=square?h*.5f:h;
+            float radius=square?u*.34f:h*.5f;
+            p.setStyle(Paint.Style.FILL);p.setColor(0x42ffffff);c.drawRoundRect(0,0,w,h,radius,radius,p);
+            float cx=u*.53f,cy=square?u*.49f:h*.5f;
+            p.setColor(on?switch(slot.id()){case "wifi","bluetooth","vivo_share"->0xff3696ea;case "cellular","hotspot"->0xff46b85e;case "offline"->0xffec8a3c;default->0xff527ed6;}:0x38ffffff);
+            c.drawCircle(cx,cy,u*.29f,p);
+            ControlSymbol glyph=slot.id().equals("vpn")?ControlSymbol.ANTENNA:ControlSymbol.forSpec(slot.id());
+            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,Color.WHITE,on);
+            float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
+            p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
+            c.drawText(name(),x,y,p);
+            p.setTypeface(Typeface.DEFAULT);p.setColor(0xcaffffff);p.setTextSize(u*.17f);
+            String text=detail.trim().isEmpty()?(state==0?"不可用":on?"打开":"关闭"):detail;
+            c.drawText(TextUtils.ellipsize(text,new android.text.TextPaint(p),Math.max(0,w-x-u*.15f),TextUtils.TruncateAt.END).toString(),x,y+u*.23f,p);
         }
     }
 }
