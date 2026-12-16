@@ -64,6 +64,9 @@ final class ControlPages {
     private View shadeWindow;
     private ControlHeader closingHeader;
     private float downX, downY;
+    private float dragX, dragY, stretch, entryScale = 1f;
+    private boolean stretchCandidate, stretching, cancellingStretch;
+    private ValueAnimator stretchReturn, entryPop;
 
     private ControlPages(FrameLayout panel) {
         this.panel = panel;
@@ -202,7 +205,45 @@ final class ControlPages {
     }
 
     private boolean filterTouch(MotionEvent event) {
+        if (cancellingStretch) return false;
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            dragX = event.getRawX(); dragY = event.getRawY();
+            stretchCandidate = page != FAVORITES && showing && !exiting && pull >= .99f
+                    && musicOverlay == null && pending < 0 && chrome.rail.handoff == null
+                    && !chrome.hits(dragX, dragY);
+        } else if (stretchCandidate || stretching) {
+            float dx = event.getRawX() - dragX, dy = event.getRawY() - dragY;
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (!stretching && dy > chrome.slop && dy > Math.abs(dx) * 1.25f) {
+                    stretching = true;
+                    outside = outsideTap = false;
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    cancellingStretch = true;
+                    try { panel.dispatchTouchEvent(cancel); }
+                    finally { cancellingStretch = false; cancel.recycle(); }
+                    if (panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(true);
+                    if (stretchReturn != null) stretchReturn.cancel();
+                } else if (!stretching && (Math.abs(dx) > chrome.slop || dy < -chrome.slop)) {
+                    stretchCandidate = false;
+                }
+                if (stretching) {
+                    float limit = chrome.dp(76);
+                    setStretch((float) (limit * Math.tanh(Math.max(0f, dy - chrome.slop) / (2.4f * limit))));
+                    return true;
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_DOWN) {
+                stretchCandidate = false;
+                if (stretching) {
+                    stretching = false;
+                    if (panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(false);
+                    returnStretch();
+                    return true;
+                }
+            }
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             panel.removeCallbacks(openConnection);
             connectionHeld = false;
@@ -399,6 +440,8 @@ final class ControlPages {
 
     private void changePage(int next) {
         if (page == next) return;
+        resetEntryPop();
+        resetStretch();
         restoreContent();
         if (page != FAVORITES) releasePage(true);
         if (next == FAVORITES) { applyContentFrame(); chrome.followPanel(); return; }
@@ -464,18 +507,56 @@ final class ControlPages {
         float contentAlpha = opacity * scrubAlpha;
         View target = page == MUSIC ? player : page == CONNECTIONS ? connectionPage : custom != null && custom.isShown() ? custom : scroller;
         if (contentTarget != target) restoreContent();
-        if (scale == 1f && contentAlpha == 1f) restoreContent();
+        float renderedScale = scale * entryScale;
+        if (renderedScale == 1f && contentAlpha == 1f) restoreContent();
         else if (target != null) {
             if (contentTarget == null) {
                 contentTarget = target;
                 initialX = target.getScaleX(); initialY = target.getScaleY();
                 initialAlpha = target.getTransitionAlpha();
             }
-            float sx = initialX * scale, sy = initialY * scale, alpha = initialAlpha * contentAlpha;
+            float sx = initialX * renderedScale, sy = initialY * renderedScale, alpha = initialAlpha * contentAlpha;
             if (target.getScaleX() != sx) target.setScaleX(sx);
             if (target.getScaleY() != sy) target.setScaleY(sy);
             if (target.getTransitionAlpha() != alpha) target.setTransitionAlpha(alpha);
         }
+    }
+
+    private void popIncomingPage() {
+        if (entryPop != null) entryPop.cancel();
+        entryScale = .88f;
+        applyContentFrame();
+        entryPop = ValueAnimator.ofFloat(0f, 1f);
+        entryPop.setInterpolator(new LinearInterpolator());
+        entryPop.setDuration(340);
+        entryPop.addUpdateListener(a -> {
+            entryScale = mix(.88f, 1f, PageMotion.spring(a.getAnimatedFraction()));
+            applyContentFrame();
+        });
+        entryPop.start();
+    }
+
+    private void setStretch(float value) {
+        stretch = value;
+        chrome.shiftPage(chrome.serviceGap);
+    }
+
+    private void returnStretch() {
+        if (stretchReturn != null) stretchReturn.cancel();
+        if (stretch == 0f || !ValueAnimator.areAnimatorsEnabled()) { setStretch(0f); return; }
+        float start = stretch;
+        stretchReturn = ValueAnimator.ofFloat(0f, 1f);
+        stretchReturn.setInterpolator(new LinearInterpolator());
+        stretchReturn.setDuration(390);
+        stretchReturn.addUpdateListener(a -> setStretch(start * (1f - PageMotion.spring(a.getAnimatedFraction()))));
+        stretchReturn.start();
+    }
+
+    private void resetStretch() {
+        if (stretching && panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(false);
+        stretching = stretchCandidate = false;
+        if (stretchReturn != null) { stretchReturn.cancel(); stretchReturn = null; }
+        if (stretch != 0f) setStretch(0f);
     }
 
     private void restoreContent() {
@@ -522,7 +603,14 @@ final class ControlPages {
         if (current != null) current.cancel();
     }
 
+    private void resetEntryPop() {
+        if (entryPop != null) { entryPop.cancel(); entryPop = null; }
+        entryScale = 1f;
+    }
+
     private void resetMotion() {
+        resetStretch();
+        resetEntryPop();
         chrome.rail.abort();
         chrome.rail.cancelHandoff();
         stopAnimation();
@@ -729,6 +817,7 @@ final class ControlPages {
         final TextView serviceLabel;
         RunningService service;
         final NativeValue pageY = new NativeValue();
+        float serviceGap;
         View shiftedPage;
         float presence;
         boolean serviceWanted;
@@ -879,12 +968,14 @@ final class ControlPages {
         }
 
         private void shiftPage(float gap) {
-            View next = gap == 0 ? null : page == MUSIC ? player : scroller;
+            serviceGap = gap;
+            float offset = gap + (page == FAVORITES ? 0f : stretch);
+            View next = offset == 0 ? null : page == MUSIC ? player : page == CONNECTIONS ? connectionPage : scroller;
             if (shiftedPage != next) {
                 if (shiftedPage != null) move(shiftedPage, pageY.release(shiftedPage.getTranslationY()));
                 shiftedPage = next;
             }
-            if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
+            if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), offset));
         }
 
         private void updateCustom() {
@@ -988,7 +1079,7 @@ final class ControlPages {
 
         boolean hits(float x, float y) {
             if (getAlpha() < .9f) return false;
-            return hit(custom, x, y, false) || add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
+            return page == FAVORITES && hit(custom, x, y, false) || add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
                     || serviceLabel.isEnabled() && hit(serviceLabel, x, y, false)
                     || rail.getAlpha() > .01f && hit(rail, x, y, false);
         }
@@ -1221,6 +1312,7 @@ final class ControlPages {
                     applyContentFrame();
                     changePage(next.target);
                     if (handoff != next) return;
+                    if (page == next.target) popIncomingPage();
                 }
                 scrubAlpha = next.alpha(ms);
                 applyContentFrame();
