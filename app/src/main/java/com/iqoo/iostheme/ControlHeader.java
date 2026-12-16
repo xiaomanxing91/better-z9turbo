@@ -1,5 +1,7 @@
 package com.iqoo.iostheme;
 
+import android.os.Build;
+import android.telephony.SubscriptionManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -12,7 +14,38 @@ final class ControlHeader {
     private static final int INSTALLED = 0x1f00a00d;
     static final int HD = 0x1f00a00e;
     private final ViewGroup root, first, second, rightIcons;
-    private final View firstNet, secondNet, meter;
+    private final View firstNet, secondNet, meter, extras, extraIcons, wireless, privacy;
+    private final View sim1, sim2;
+    private int cardTop, dataSlot;
+
+    // The native drag and the spring both interpolate towards this same resting Y.
+    // Set the endpoint, leaving the fake status bar and the animated parents alone.
+    static void resources(View host) {
+        if (!ControlCenter.portrait(host)) return;
+        View root = find(host, "vivo_split_qs_status_icons_container");
+        if (root == null || find(root, "first_line_qs_status_icon") == null) return;
+        float density = host.getResources().getDisplayMetrics().density;
+        if (XposedHelpers.getFloatField(host, "mItemPaddingTop") <= 0f) return;
+        XposedHelpers.setFloatField(host, "mItemPaddingTop", 92f * density);
+        XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", -5f * density);
+    }
+
+    static void position(View window, int cardTop) {
+        View root = find(window, "vivo_split_qs_status_icons_container");
+        if (root == null || !(root.getTag(INSTALLED) instanceof ControlHeader header)) return;
+        header.cardTop = cardTop;
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                header.dataSlot = SubscriptionManager.getSlotIndex(SubscriptionManager.getDefaultDataSubscriptionId());
+            } catch (RuntimeException ignored) { header.dataSlot = -1; }
+        }
+        header.align();
+    }
+
+    static boolean expandedMeter(View root, View icon) {
+        return root != null && root.getTag(INSTALLED) instanceof ControlHeader header
+                && icon.getParent() == header.meter && ControlCenter.portrait(root);
+    }
 
     static void bind(View root) {
         if (!(root instanceof ViewGroup group) || root.getTag(INSTALLED) != null) return;
@@ -31,11 +64,18 @@ final class ControlHeader {
         secondNet = find(root, "second_line_network");
         rightIcons = (ViewGroup) find(root, "vivo_split_qs_status_icons_right");
         meter = find(root, "vivo_split_qs_realbar_battery");
+        extras = find(root, "extra_system_icon_area");
+        extraIcons = find(root, "split_extra_icons");
+        wireless = find(root, "vivo_split_qs_status_icons_left");
+        privacy = find(root, "split_qs_privacy_and_service");
+        sim1 = find(root, "mobile_group_1");
+        sim2 = find(root, "mobile_group_2");
     }
 
     private void install() {
         first.setClipChildren(false);
         second.setClipChildren(false);
+        if (firstNet instanceof ViewGroup group) group.setClipChildren(false);
         for (int i = 1; i <= 2; i++) {
             View hd = find(root, "volte_sim_" + i);
             if (hd != null) {
@@ -49,10 +89,10 @@ final class ControlHeader {
             }
         }
         View.OnLayoutChangeListener layout = (v,l,t,r,b,ol,ot,or,ob) -> align();
-        for (View view : new View[]{root, first, second, meter, rightIcons, secondNet})
-            view.addOnLayoutChangeListener(layout);
+        for (View view : new View[]{root, first, second, firstNet, secondNet, meter, rightIcons,
+                extras, extraIcons, wireless, sim1, sim2, privacy})
+            if (view != null) view.addOnLayoutChangeListener(layout);
         align();
-        // Leave the proxy, carrier row parents and battery to the native animator.
     }
 
     static void collapseHd(View badge) {
@@ -66,20 +106,41 @@ final class ControlHeader {
 
     private void align() {
         if (first.getHeight() <= 0 || meter.getWidth() <= 0) return;
-        float dy = second.getTop() + second.getHeight() / 2f - first.getTop() - first.getHeight() / 2f;
-        boolean dual = second.getVisibility() == View.VISIBLE && secondNet.getVisibility() == View.VISIBLE
-                && secondNet.getWidth() > 0 && dy > 0 && dy < first.getHeight() * 1.6f
-                && root.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
-        float scale = dual ? .89f : 1f;
-        for (View net : new View[]{firstNet, secondNet}) {
-            net.setPivotX(0);
-            net.setPivotY(net.getHeight() * .5f);
-            net.setScaleX(scale);
-            net.setScaleY(scale);
+        boolean portrait = ControlCenter.portrait(root);
+        float density = root.getResources().getDisplayMetrics().density;
+        float dy = second.getTop() + second.getHeight() * .5f - first.getTop() - first.getHeight() * .5f;
+        boolean dual = portrait && second.getVisibility() == View.VISIBLE && secondNet.getVisibility() == View.VISIBLE
+                && secondNet.getWidth() > 0 && dy > 0 && dy < first.getHeight() * 1.6f;
+        boolean secondPrimary = dual && dataSlot == 1 && sim2 != null && sim2.getParent() == secondNet;
+        float spacing = first.getHeight() * .93f;
+        float upper = dual ? -spacing : 0;
+        // The first native row owns Wi-Fi and the battery even when SIM 2 carries data.
+        firstNet.setTranslationY(secondPrimary ? upper : 0);
+        secondNet.setTranslationY(dual ? (secondPrimary ? 0 : upper) - dy : 0);
+        if (wireless != null) {
+            wireless.setTranslationY(secondPrimary ? spacing : 0);
+            wireless.setTranslationX(secondPrimary && sim1 != null ? sim2.getWidth() - sim1.getWidth() : 0);
         }
-        firstNet.setTranslationY(dual ? dy * .07f : 0);
-        secondNet.setTranslationY(dual ? -dy * .07f : 0);
-        // The proxy status row already has an OriginOS transition. Repositioning
-        // it here makes it jump when a child changes visibility mid-transition.
+        if (extras != null && extraIcons != null) {
+            int occupied = 0;
+            for (int i = 0; i < rightIcons.getChildCount(); ++i) {
+                View icon = rightIcons.getChildAt(i);
+                if (icon.getVisibility() == View.VISIBLE && icon.getWidth() > 0)
+                    occupied += icon.getWidth() + Math.round(3 * density);
+            }
+            float reserve = meter.getWidth() + occupied + 2 * density;
+            boolean fits = reserve + extraIcons.getWidth() <= root.getWidth() * .56f;
+            extras.setTranslationY(portrait ? -dy + (fits ? 0 : -spacing) : 0);
+            extraIcons.setTranslationX(portrait && fits ? -reserve : 0);
+        }
+        if (!portrait || !(root.getParent() instanceof View host) || !host.getClass().getName()
+                .equals("com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer")) return;
+        try {
+            if (XposedHelpers.getFloatField(host, "mItemPaddingTop") <= 0) return;
+            float top = cardTop > 0 ? cardTop : 126f * density;
+            XposedHelpers.setFloatField(host, "mItemPaddingTop", Math.round(top * .81f - first.getHeight() * .5f));
+            if (privacy != null && privacy.getHeight() > 0)
+                XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", top * .48f - privacy.getTop() - privacy.getHeight() * .5f);
+        } catch (RuntimeException | LinkageError ignored) { /* Use native endpoints on other builds. */ }
     }
 }

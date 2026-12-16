@@ -31,6 +31,7 @@ final class ControlCenter {
     static final String ICON_VIEW = PLUGIN + ".android.systemui.qs.tileimpl.VivoQSIconViewImpl";
     static final String STATE = "com.android.systemui.plugins.qs.QSTile$State";
     static final String PANEL = QS + "VivoSuperQSPanel";
+    static final String EDITOR = QS + "qs.customize.VivoSuperQSCustomizer";
     private static final String SLASH = PLUGIN + ".android.systemui.qs.tileimpl.SlashImageView";
     static final String TILE = BASE + "qs.tileimpl.VivoSuperQSTileViewImpl";
     static final String TILE_PARAMS = TILE + "$SuperQSTileViewParams";

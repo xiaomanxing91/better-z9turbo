@@ -16,6 +16,7 @@ final class ControlButton extends View {
     ControlButton(Context context, ControlSymbol symbol) {
         super(context);
         this.symbol = symbol;
+        if (android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
     }
 
     void setCircle(boolean value) { circle = value; invalidate(); }
@@ -32,7 +33,13 @@ final class ControlButton extends View {
             paint.setColor(0x465f5f64);
             c.drawCircle(cx, cy, side * .5f, paint);
         }
-        symbol.paint(c, paint, path, cx, cy, side * .55f,
-                dimmed ? 0x80ffffff : 0xffffffff, false);
+        float ratio = switch (symbol) {
+            case ADD, POWER -> .41f;
+            case HEART, MUSIC -> .48f;
+            case ANTENNA -> .52f;
+            default -> .55f;
+        };
+        symbol.paint(c, paint, path, cx, cy, side * ratio,
+                dimmed ? 0x59ffffff : 0xffffffff, false);
     }
 }

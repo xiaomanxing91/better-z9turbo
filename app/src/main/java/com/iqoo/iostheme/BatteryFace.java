@@ -10,7 +10,7 @@ import android.os.Build;
 
 /** Shared by the status bars and the in-app sample strip. */
 final class BatteryFace {
-    private static final int SAVER_YELLOW = 0xffffd60a;
+    static final int SAVER_YELLOW = 0xffffd60a;
     // PD2352M charging slot at 560 dpi. Keep the same frame for every drawable.
     static int slotWidth(float density) { return Math.round(103f * density / 3.5f); }
     static int slotHeight(float density) { return Math.round(42f * density / 3.5f); }
@@ -23,6 +23,13 @@ final class BatteryFace {
             ? Typeface.create(Typeface.SANS_SERIF, 750, false) : Typeface.DEFAULT_BOLD;
 
     BatteryFace() {
+        buildBolt(bolt);
+        terminal.moveTo(25.28f, 4.25f);
+        terminal.cubicTo(27.43f, 4.82f, 27.43f, 8.18f, 25.28f, 8.75f);
+        terminal.close();
+    }
+
+    static void buildBolt(Path bolt) {
         // Match the supplied Apple battery bolt: a rounded upper tip, broad
         // horizontal shoulder, and a long lower tip with a soft point.
         bolt.moveTo(3.47f, .24f);
@@ -36,9 +43,6 @@ final class BatteryFace {
         bolt.lineTo(.32f, 4.43f);
         bolt.cubicTo(-.02f, 4.43f, -.12f, 4.12f, .22f, 3.76f);
         bolt.close();
-        terminal.moveTo(25.28f, 4.25f);
-        terminal.cubicTo(27.43f, 4.82f, 27.43f, 8.18f, 25.28f, 8.75f);
-        terminal.close();
     }
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,

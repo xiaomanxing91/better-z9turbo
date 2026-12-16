@@ -115,8 +115,15 @@ public final class MainHook implements IXposedHookLoadPackage {
                             after(panel -> ControlPages.visible((View) panel.thisObject, true)));
                     hook(loader, ControlCenter.PANEL, "onHideQsPanelAnim", int.class,
                             after(panel -> ControlPages.visible((View) panel.thisObject, false)));
-                    hook(loader, ControlCenter.LAYOUT, "setIsCustomizing", boolean.class,
-                            after(layout -> ControlPages.editing((View) layout.thisObject, (boolean) layout.args[0])));
+                    // Dragging across the expansion threshold bypasses onShow/HideQsPanelAnim.
+                    hook(loader, ControlCenter.PANEL, "runEnterAppearAnimation", boolean.class,
+                            after(panel -> ControlPages.appearing((View) panel.thisObject, true)));
+                    hook(loader, ControlCenter.PANEL, "runExitAppearAnimation", float.class,
+                            after(panel -> ControlPages.appearing((View) panel.thisObject, false)));
+                    // Both normal collapse and hideImmediately call the editor's own setter.
+                    hook(loader, ControlCenter.EDITOR, "setCustomizing", boolean.class,
+                            after(editor -> ControlPages.editing((View) XposedHelpers.getObjectField(
+                                    editor.thisObject, "mQsPanel"), (boolean) editor.args[0])));
                     hook(loader, ControlCenter.LAYOUT, "onLayout", boolean.class, int.class, int.class,
                             int.class, int.class, after(layout -> {
                                 String change = ControlCenter.apply((ViewGroup) layout.thisObject);
@@ -158,7 +165,9 @@ public final class MainHook implements IXposedHookLoadPackage {
             locating = (boolean) p.args[0];
             syncStatus();
         }));
-        hook(cl, "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer", "onFinishInflate", after(p -> {
+        String split = "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer";
+        hook(cl, split, "updateResources", after(p -> ControlHeader.resources((View) p.thisObject)));
+        hook(cl, split, "onFinishInflate", after(p -> {
             View plane = find((View) p.thisObject, "vivo_split_qs_airplane");
             if (plane instanceof ImageView) plane.setTag(PLANE, Boolean.TRUE);
             ControlHeader.bind(find((View) p.thisObject, "vivo_split_qs_status_icons_container"));
@@ -312,7 +321,12 @@ public final class MainHook implements IXposedHookLoadPackage {
                     int tint = batteryTint(root, icon);
                     Canvas canvas = (Canvas) p.args[0];
                     int save = canvas.save();
-                    try { drawers.get().battery(canvas, icon, level, charging, fastCharging, saver, tint); }
+                    try {
+                        if (ControlHeader.expandedMeter(root, icon)) {
+                            drawers.get().panelBattery.draw(canvas, icon.getWidth(), icon.getHeight(),
+                                    level, charging, fastCharging, saver, tint);
+                        } else drawers.get().battery(canvas, icon, level, charging, fastCharging, saver, tint);
+                    }
                     finally { canvas.restoreToCount(save); }
                     p.setResult(null);
                     drawn = true;
@@ -359,6 +373,10 @@ public final class MainHook implements IXposedHookLoadPackage {
         if (params == null) return;
         float density = icon.getResources().getDisplayMetrics().density;
         int width = BatteryFace.slotWidth(density), height = BatteryFace.slotHeight(density);
+        if (ControlHeader.expandedMeter(statusBar(icon), icon)) {
+            width = PanelBattery.width(density);
+            height = PanelBattery.height(density);
+        }
         if (params.width == width && params.height == height) return;
         params.width = width;
         params.height = height;
@@ -548,5 +566,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v18] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v19] " + message); }
 }

@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.Toast;
@@ -25,13 +26,13 @@ final class ControlPages {
     private final Chrome chrome;
     private final IdentityHashMap<View, Integer> hidden = new IdentityHashMap<>();
     private ViewGroup grid;
-    private View scroller, media, footer, statusLine;
+    private View scroller, media, mediaContent, footer, nativeEdit;
     private ControlCenter.ConnectionCard connection;
     private CardTransform transform;
     private ValueAnimator animation;
     private int page, savedY;
     private boolean eligible, closing, outside, outsideTap, showing, opening;
-    private boolean editScreen;
+    private boolean editScreen, exiting;
     private float downX, downY;
 
     private ControlPages(FrameLayout panel) {
@@ -71,15 +72,43 @@ final class ControlPages {
         if (p == null) return;
         p.closing = !open;
         if (!open) p.clearPage(false);
+        else {
+            p.exiting = false;
+            p.editScreen = p.shownEditor();
+            p.alignHeader();
+        }
         p.refreshChrome();
     }
 
-    static void editing(View grid, boolean editing) {
-        ControlPages p = of(grid);
+    static void appearing(View view, boolean enter) {
+        ControlPages p = of(view);
+        if (p == null) return;
+        if (enter) {
+            visible(view, true);
+        } else {
+            // Keep the five controls visible for the native exit frames. A reversal
+            // can reuse this very same view tree without a hide/show callback.
+            p.exiting = true;
+            p.chrome.followPanel();
+        }
+    }
+
+    static void editing(View panel, boolean editing) {
+        ControlPages p = of(panel);
         if (p == null) return;
         p.editScreen = editing;
-        if (editing) p.clearPage(true);
-        p.refreshChrome();
+        if (editing) {
+            p.clearPage(true);
+            p.refreshChrome();
+        } else {
+            // The native customizer hides its view *after* calling setCustomizing(false).
+            panel.post(() -> {
+                if (!panel.isAttachedToWindow() || p.editScreen || p.shownEditor()) return;
+                if (!p.exiting && panel.isShown()) p.closing = false;
+                p.refreshChrome();
+                p.alignHeader();
+            });
+        }
     }
 
     static boolean keepNativeCardTouch(View scroller) {
@@ -95,7 +124,7 @@ final class ControlPages {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             outside = false;
-            if (!showing) return false;
+            if (!showing || exiting || chrome.getAlpha() <= .01f) return false;
             float x = event.getRawX(), y = event.getRawY();
             // Treat the whole mini grid as one entry even during the first layout
             // or if a tile's press animation temporarily raises its drawing order.
@@ -132,6 +161,7 @@ final class ControlPages {
         connection = card;
         if (card != null) card.pages = this;
         this.media = nextMedia;
+        this.mediaContent = media;
         eligible = live;
         if (grid.getParent() instanceof View scroll && scroll.getParent() instanceof View v
                 && SCROLLER.equals(v.getClass().getName())) scroller = v;
@@ -146,6 +176,27 @@ final class ControlPages {
         if (!(panel.getParent() instanceof View host)) return false;
         View detail = ControlCenter.child(host, "vivo_qs_detail_container");
         return detail != null && detail.isShown();
+    }
+
+    private boolean shownEditor() {
+        if (!(panel.getParent() instanceof View host)) return false;
+        View editor = ControlCenter.child(host, "qs_customize");
+        return editor != null && editor.getVisibility() == View.VISIBLE;
+    }
+
+    private int cardTop() {
+        // Read resting layout bounds, independent of the current drag and spring offsets.
+        int y = 0;
+        for (View v = grid; v != null; v = v.getParent() instanceof View parent ? parent : null) {
+            if (v == panel && y > 0) return y;
+            y += v.getTop();
+        }
+        return Math.round(panel.getWidth() * .35f);
+    }
+
+    private void alignHeader() {
+        if (eligible && panel.isAttachedToWindow() && ControlCenter.portrait(panel))
+            ControlHeader.position(panel.getRootView(), cardTop());
     }
 
     private static View directChildOf(ViewGroup ancestor, View descendant) {
@@ -174,19 +225,27 @@ final class ControlPages {
     private int footerVisibility = -1;
 
     private void refreshChrome() {
-        boolean enable = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownDetail()
+        boolean enable = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownEditor() && !shownDetail()
                 && panel.isAttachedToWindow() && scroller != null && ControlCenter.portrait(panel);
         showing = enable;
         if (chrome.getVisibility() != (enable ? View.VISIBLE : View.GONE))
             chrome.setVisibility(enable ? View.VISIBLE : View.GONE);
-        if (!enable) { restoreFooter(); return; }
+        if (!enable) {
+            if (!eligible || !ControlCenter.portrait(panel)) restoreFooter();
+            return;
+        }
         View found = ControlCenter.child(panel, "qs_footer_actions_container");
-        if (found != footer) { restoreFooter(); footer = found; }
+        if (found != footer) {
+            restoreFooter();
+            footer = found;
+            nativeEdit = footer == null ? null : ControlCenter.child(footer, "vivo_icon_edit");
+        }
         if (footer != null && footer.getVisibility() == View.VISIBLE) {
             footerVisibility = View.VISIBLE;
             footer.setVisibility(View.INVISIBLE);
         }
         chrome.sync();
+        chrome.followPanel();
     }
 
     private void restoreFooter() {
@@ -357,7 +416,7 @@ final class ControlPages {
 
     private static float mix(float a, float b, float t) { return a + (b - a) * t; }
 
-    private final class Chrome extends ViewGroup {
+    private final class Chrome extends ViewGroup implements ViewTreeObserver.OnPreDrawListener {
         final ControlButton add, power;
         final Rail rail;
         final int slop, actionSize, railSize, railStep;
@@ -365,13 +424,61 @@ final class ControlPages {
         Chrome(Context context) {
             super(context);
             slop = ViewConfiguration.get(context).getScaledTouchSlop();
-            actionSize = dp(36); railSize = dp(34); railStep = dp(49);
+            actionSize = dp(38); railSize = dp(34); railStep = dp(48);
             add = button(ControlSymbol.ADD, "编辑控制中心");
             power = button(ControlSymbol.POWER, "长按打开系统电源菜单");
             add.setOnClickListener(v -> openEditor());
             power.setOnLongClickListener(v -> { powerMenu(); return true; });
             rail = new Rail(context);
             addView(add); addView(power); addView(rail);
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            getViewTreeObserver().addOnPreDrawListener(this);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            ViewTreeObserver observer = getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean onPreDraw() {
+            if (showing && panel.isShown()) followPanel();
+            return true;
+        }
+
+        // The five controls do not overlap. Avoid a full-screen layer on each fade frame.
+        @Override public boolean hasOverlappingRendering() { return false; }
+
+        void followPanel() {
+            // The plugin fades individual items before the panel spring settles. Read the
+            // animated item, not the panel's alpha (already inherited by all five buttons).
+            View source = page == CONNECTIONS && !exiting ? nativeEdit : mediaContent;
+            if (!fadeSource(source)) source = source == nativeEdit ? mediaContent : nativeEdit;
+            float alpha = 1f;
+            if (fadeSource(source)) {
+                for (View v = source; v != null && v != panel;
+                     v = v.getParent() instanceof View parent ? parent : null) {
+                    alpha *= v.getAlpha();
+                    if (v == footer) break;
+                }
+            }
+            if (exiting && fadeSource(nativeEdit))
+                alpha = Math.min(alpha, nativeEdit.getAlpha());
+            alpha = Math.max(0f, Math.min(1f, alpha));
+            if (getAlpha() != alpha) setAlpha(alpha);
+        }
+
+        private boolean fadeSource(View view) {
+            // Page navigation uses INVISIBLE without removing the native animation item.
+            return view != null && view.isAttachedToWindow() && view.getVisibility() != GONE;
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (exiting || getAlpha() <= .01f)) return false;
+            return super.dispatchTouchEvent(event);
         }
 
         void sync() {
@@ -392,18 +499,13 @@ final class ControlPages {
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             int margin = grid == null || grid.getWidth() <= 0 ? dp(28) : (getWidth() - grid.getWidth()) / 2;
-            int top = dp(2);
-            if (statusLine == null || !statusLine.isAttachedToWindow())
-                statusLine = MainHook.find(panel.getRootView(), "first_line_qs_status_icon");
-            if (statusLine != null && statusLine.isShown()) {
-                int[] status = new int[2], own = new int[2];
-                statusLine.getLocationOnScreen(status); getLocationOnScreen(own);
-                top = Math.max(0, Math.min(dp(25), (status[1] - own[1] - actionSize) / 2));
-            }
-            position(add, margin, top, actionSize, actionSize);
-            position(power, getWidth() - margin - actionSize, top, actionSize, actionSize);
-            int start = Math.max(dp(112), (getHeight() - rail.getMeasuredHeight()) / 2);
+            int top = Math.max(0, Math.round(cardTop() * .26f) - actionSize / 2);
+            int inset = Math.max(0, margin + dp(6) - actionSize / 2);
+            position(add, inset, top, actionSize, actionSize);
+            position(power, getWidth() - inset - actionSize, top, actionSize, actionSize);
+            int start = Math.max(dp(112), Math.round(getHeight() * .48f) - rail.getMeasuredHeight() / 2);
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
+            alignHeader();
         }
 
         int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }

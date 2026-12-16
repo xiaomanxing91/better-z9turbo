@@ -81,32 +81,35 @@ enum ControlSymbol {
                     path.lineTo(12.6f, 20.05f); path.quadTo(12, 20.8f, 11.4f, 20.05f); path.close();
                 }
                 case POWER -> {
-                    stroke(p, 2.55f);
-                    c.drawArc(2.7f, 3.35f, 21.3f, 21.95f, -52, 284, false, p);
-                    c.drawLine(12, 1.9f, 12, 11.4f, p);
+                    stroke(p, 3.05f);
+                    path.arcTo(2.65f, 3.35f, 21.35f, 22.05f, -47, 274, true);
+                    path.moveTo(12, 1.95f); path.lineTo(12, 11.25f);
                 }
                 case HEART -> {
-                    path.moveTo(12, 21.5f);
-                    path.cubicTo(10, 20, 1, 14.1f, 1, 8.5f);
-                    path.cubicTo(1, 2.8f, 8, .65f, 12, 5.7f);
-                    path.cubicTo(16, .65f, 23, 2.8f, 23, 8.5f);
-                    path.cubicTo(23, 14.1f, 14, 20, 12, 21.5f);
+                    path.moveTo(11.15f, 21.95f);
+                    path.cubicTo(7, 19.1f, .8f, 14.1f, .8f, 8.8f);
+                    path.cubicTo(.8f, 1.5f, 8.25f, -.55f, 12, 4.9f);
+                    path.cubicTo(15.75f, -.55f, 23.2f, 1.5f, 23.2f, 8.8f);
+                    path.cubicTo(23.2f, 14.1f, 17, 19.1f, 12.85f, 21.95f);
+                    path.quadTo(12, 22.5f, 11.15f, 21.95f); path.close();
                 }
                 case MUSIC -> {
-                    path.moveTo(6.4f, 5); path.quadTo(6.4f, 4, 7.4f, 3.8f);
-                    path.lineTo(19.6f, 1.5f); path.quadTo(21, 1.3f, 21, 2.7f);
-                    path.lineTo(21, 16.6f); path.lineTo(19.1f, 16.6f); path.lineTo(19.1f, 6.2f);
-                    path.lineTo(8.25f, 8.3f); path.lineTo(8.25f, 19.1f); path.lineTo(6.4f, 19.1f); path.close();
-                    c.drawOval(1.2f, 16.3f, 8.25f, 22.1f, p);
-                    c.drawOval(13.95f, 13.85f, 21, 19.65f, p);
+                    path.moveTo(7.3f, 4.4f); path.quadTo(7.3f, 3.2f, 8.5f, 3);
+                    path.lineTo(19.6f, .85f); path.quadTo(21, .6f, 21, 2);
+                    path.lineTo(21, 17.25f);
+                    path.cubicTo(21, 21.6f, 13.7f, 22.1f, 13.7f, 18.2f);
+                    path.cubicTo(13.7f, 15.5f, 16.3f, 15.25f, 19, 14.65f);
+                    path.lineTo(19, 6.6f); path.lineTo(9.3f, 8.5f); path.lineTo(9.3f, 19.55f);
+                    path.cubicTo(9.3f, 23.9f, 2, 24.4f, 2, 20.5f);
+                    path.cubicTo(2, 17.8f, 4.6f, 17.55f, 7.3f, 16.95f); path.close();
                 }
                 case ANTENNA -> {
-                    c.drawCircle(12, 9.8f, 2.05f, p);
-                    stroke(p, 1.95f);
-                    c.drawLine(12, 10, 12, 21.5f, p);
-                    for (float r = 5.6f; r < 11; r += 4.55f) {
-                        c.drawArc(12-r, 10-r, 12+r, 10+r, -42, 84, false, p);
-                        c.drawArc(12-r, 10-r, 12+r, 10+r, 138, 84, false, p);
+                    stroke(p, 2.15f);
+                    path.moveTo(12, 10); path.lineTo(12, 21);
+                    path.addCircle(12, 10, .98f, Path.Direction.CW);
+                    for (float r = 6.3f; r < 11; r += 4.15f) {
+                        path.arcTo(12-r, 10-r, 12+r, 10+r, -34, 68, true);
+                        path.arcTo(12-r, 10-r, 12+r, 10+r, 146, 68, true);
                     }
                 }
                 case MORE -> {
@@ -290,8 +293,15 @@ enum ControlSymbol {
                     path.lineTo(7.1f, 7.65f); path.quadTo(6.45f, 6.9f, 6.65f, 6.6f); path.close();
                 }
                 case ADD -> {
-                    stroke(p, 2.8f);
-                    c.drawLine(5, 12, 19, 12, p); c.drawLine(12, 5, 12, 19, p);
+                    // Keep both arms in a single filled contour for vendor contrast filters.
+                    path.moveTo(10.2f, 10.2f); path.lineTo(10.2f, 5);
+                    path.cubicTo(10.2f, 2.6f, 13.8f, 2.6f, 13.8f, 5);
+                    path.lineTo(13.8f, 10.2f); path.lineTo(19, 10.2f);
+                    path.cubicTo(21.4f, 10.2f, 21.4f, 13.8f, 19, 13.8f);
+                    path.lineTo(13.8f, 13.8f); path.lineTo(13.8f, 19);
+                    path.cubicTo(13.8f, 21.4f, 10.2f, 21.4f, 10.2f, 19);
+                    path.lineTo(10.2f, 13.8f); path.lineTo(5, 13.8f);
+                    path.cubicTo(2.6f, 13.8f, 2.6f, 10.2f, 5, 10.2f); path.close();
                 }
                 case EDIT -> {
                     path.moveTo(4, 16.3f); path.lineTo(15.9f, 4.4f); path.lineTo(19.55f, 8.05f);

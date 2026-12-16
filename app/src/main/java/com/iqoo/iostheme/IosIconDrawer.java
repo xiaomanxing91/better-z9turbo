@@ -15,6 +15,7 @@ final class IosIconDrawer {
     private final Paint glyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final BatteryFace battery = new BatteryFace();
+    final PanelBattery panelBattery = new PanelBattery();
 
     boolean control(Canvas canvas, ImageView image) {
         return ControlCenter.drawTileIcon(image, canvas, glyphPaint, path);

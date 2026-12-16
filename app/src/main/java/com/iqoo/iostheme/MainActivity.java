@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v18     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v19     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
         }
         label(body,"电池示例依次为普通充电 25%、快充 96%、未充电 63%、满电、低电量和省电模式。",13,0xffa6a7af);
         label(body,"双卡与电量",18,0xffffffff);
-        label(body,"上排是默认数据卡，下排是另一张卡。右上角下拉可查看各自的运营商。电池内显示实际电量。",14,0xffc0c1c9);
+        label(body,"桌面双卡信号上排为默认数据卡。控制中心副卡在上，主卡与右侧状态图标、电量百分比同排。",14,0xffc0c1c9);
         label(body,"控制中心 · 布局示意",18,0xffffffff);
         addConnectionPreview(body);
         label(body,"点加号编辑，长按电源键打开系统菜单。点四小圆展开连接卡，点空白收起。点按或上下滑动右侧图标切换常用、音乐和连接页。",14,0xffc0c1c9);
