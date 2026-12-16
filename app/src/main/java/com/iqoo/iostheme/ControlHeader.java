@@ -9,13 +9,17 @@ import de.robv.android.xposed.XposedHelpers;
 
 import static com.iqoo.iostheme.MainHook.find;
 
-/** Apply offsets to the contents, leaving the two animated row parents to OriginOS. */
+/** Keep the native icons and their state, with one motion track for the control-center header. */
 final class ControlHeader {
     private static final int INSTALLED = 0x1f00a00d;
+    private static final String HOST = "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer";
     static final int HD = 0x1f00a00e;
     private final ViewGroup root, first, second, rightIcons;
     private final View firstNet, secondNet, meter, extras, extraIcons, wireless, privacy;
     private final View sim1, sim2;
+    private final NativeProperty slide, opacity, fade, placeholder;
+    private final Row primary, secondary;
+    private final RunningService service;
     private int cardTop, dataSlot;
 
     // The native drag and the spring both interpolate towards this same resting Y.
@@ -30,16 +34,18 @@ final class ControlHeader {
         XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", -5f * density);
     }
 
-    static void position(View window, int cardTop) {
-        View root = find(window, "vivo_split_qs_status_icons_container");
-        if (root == null || !(root.getTag(INSTALLED) instanceof ControlHeader header)) return;
-        header.cardTop = cardTop;
+    static ControlHeader of(View view) {
+        return view != null && view.getTag(INSTALLED) instanceof ControlHeader header ? header : null;
+    }
+
+    void position(int cardTop) {
+        this.cardTop = cardTop;
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                header.dataSlot = SubscriptionManager.getSlotIndex(SubscriptionManager.getDefaultDataSubscriptionId());
-            } catch (RuntimeException ignored) { header.dataSlot = -1; }
+                dataSlot = SubscriptionManager.getSlotIndex(SubscriptionManager.getDefaultDataSubscriptionId());
+            } catch (RuntimeException ignored) { dataSlot = -1; }
         }
-        header.align();
+        align();
     }
 
     static boolean expandedMeter(View root, View icon) {
@@ -68,8 +74,15 @@ final class ControlHeader {
         extraIcons = find(root, "split_extra_icons");
         wireless = find(root, "vivo_split_qs_status_icons_left");
         privacy = find(root, "split_qs_privacy_and_service");
+        slide = new NativeProperty(root, NativeProperty.Y);
+        opacity = new NativeProperty(root, NativeProperty.ALPHA);
+        fade = new NativeProperty(root, NativeProperty.TRANSITION_ALPHA);
+        placeholder = new NativeProperty(find(root, "fake_top_status_bar_view"), NativeProperty.TRANSITION_ALPHA);
+        primary = new Row(first);
+        secondary = new Row(second);
         sim1 = find(root, "mobile_group_1");
         sim2 = find(root, "mobile_group_2");
+        service = RunningService.bind(privacy, root);
     }
 
     private void install() {
@@ -94,6 +107,31 @@ final class ControlHeader {
             if (view != null) view.addOnLayoutChangeListener(layout);
         align();
     }
+
+    void follow(float offset, float alpha, float buttonCenter) {
+        if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
+                || !HOST.equals(host.getClass().getName())) return;
+        // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
+        // both rows on consecutive drag frames; do not add offsets to those values.
+        float y = rowY();
+        slide.apply(offset);
+        opacity.apply(1f);
+        fade.apply(alpha);
+        primary.place(y);
+        secondary.place(y);
+        placeholder.apply(0f);
+        if (service != null) service.follow(root.getWidth() * .5f, buttonCenter);
+    }
+
+    void restore() {
+        slide.restore(); opacity.restore(); fade.restore(); placeholder.restore();
+        primary.restore(); secondary.restore();
+        if (service != null) service.restore();
+    }
+
+    private float rowY() { return Math.round(top() * .81f - first.getHeight() * .5f); }
+
+    private float top() { return cardTop > 0 ? cardTop : 126f * root.getResources().getDisplayMetrics().density; }
 
     static void collapseHd(View badge) {
         if (badge.getVisibility() != View.VISIBLE) return;
@@ -133,14 +171,65 @@ final class ControlHeader {
             extras.setTranslationY(portrait ? -dy + (fits ? 0 : -spacing) : 0);
             extraIcons.setTranslationX(portrait && fits ? -reserve : 0);
         }
-        if (!portrait || !(root.getParent() instanceof View host) || !host.getClass().getName()
-                .equals("com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer")) return;
+        if (!portrait || !(root.getParent() instanceof View host) || !HOST.equals(host.getClass().getName())) return;
         try {
             if (XposedHelpers.getFloatField(host, "mItemPaddingTop") <= 0) return;
-            float top = cardTop > 0 ? cardTop : 126f * density;
-            XposedHelpers.setFloatField(host, "mItemPaddingTop", Math.round(top * .81f - first.getHeight() * .5f));
+            XposedHelpers.setFloatField(host, "mItemPaddingTop", rowY());
             if (privacy != null && privacy.getHeight() > 0)
-                XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", top * .48f - privacy.getTop() - privacy.getHeight() * .5f);
+                XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", top() * .48f - privacy.getTop() - privacy.getHeight() * .5f);
         } catch (RuntimeException | LinkageError ignored) { /* Use native endpoints on other builds. */ }
+    }
+
+    private static final class Row {
+        final NativeProperty x, y, opacity;
+
+        Row(View view) {
+            x = new NativeProperty(view, NativeProperty.X);
+            y = new NativeProperty(view, NativeProperty.Y);
+            opacity = new NativeProperty(view, NativeProperty.ALPHA);
+        }
+
+        void place(float top) { x.apply(0f); y.apply(top); opacity.apply(1f); }
+        void restore() { x.restore(); y.restore(); opacity.restore(); }
+    }
+
+    static final class NativeProperty {
+        static final int X = 0, Y = 1, ALPHA = 2, TRANSITION_ALPHA = 3;
+        private final View view;
+        private final int type;
+        private final NativeValue value = new NativeValue();
+
+        NativeProperty(View view, int type) { this.view = view; this.type = type; }
+
+        void apply(float target) {
+            if (view == null) return;
+            float current = read();
+            write(current, value.take(current, target));
+        }
+
+        void restore() {
+            if (view == null) return;
+            float current = read();
+            write(current, value.release(current));
+        }
+
+        private float read() {
+            return switch (type) {
+                case X -> view.getTranslationX();
+                case Y -> view.getTranslationY();
+                case ALPHA -> view.getAlpha();
+                default -> view.getTransitionAlpha();
+            };
+        }
+
+        private void write(float current, float target) {
+            if (current == target) return;
+            switch (type) {
+                case X -> view.setTranslationX(target);
+                case Y -> view.setTranslationY(target);
+                case ALPHA -> view.setAlpha(target);
+                default -> view.setTransitionAlpha(target);
+            }
+        }
     }
 }

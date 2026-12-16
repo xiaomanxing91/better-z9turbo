@@ -36,6 +36,7 @@ final class ControlPages {
     private ValueAnimator animation;
     private float pull, preview, scale = 1f, opacity = 1f;
     private View status, contentTarget;
+    private ControlHeader header;
     private float initialX, initialY, initialAlpha;
     private int pending = -1;
     private int page, savedY;
@@ -100,7 +101,6 @@ final class ControlPages {
             p.clearPage(false);
         }
         else {
-            if (p.pull == 0f) p.pull = 1f;
             p.exiting = false;
             p.editScreen = p.shownEditor();
             p.alignHeader();
@@ -233,7 +233,8 @@ final class ControlPages {
                 chrome.restoreHeader();
                 status = MainHook.find(panel.getRootView(), "vivo_split_qs_status_icons_container");
             }
-            ControlHeader.position(panel.getRootView(), cardTop());
+            header = ControlHeader.of(status);
+            if (header != null) header.position(cardTop());
         }
     }
 
@@ -252,7 +253,7 @@ final class ControlPages {
             panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override public void onViewAttachedToWindow(View v) { refreshChrome(); }
                 @Override public void onViewDetachedFromWindow(View v) {
-                    clearPage(false); chrome.restoreHeader(); status = null; restoreFooter();
+                    clearPage(false); chrome.restoreHeader(); status = null; header = null; restoreFooter();
                 }
             });
             for (View v = panel; v != null; v = v.getParent() instanceof View parent ? parent : null) {
@@ -540,7 +541,6 @@ final class ControlPages {
         final ControlButton add, power;
         final Rail rail;
         final int slop, actionSize, railSize, railStep;
-        float statusShift, statusAlpha = 1f, ownedStatusAlpha = Float.NaN;
 
         Chrome(Context context) {
             super(context);
@@ -562,11 +562,13 @@ final class ControlPages {
         @Override protected void onDetachedFromWindow() {
             ViewTreeObserver observer = getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+            restoreHeader();
             super.onDetachedFromWindow();
         }
 
         @Override public boolean onPreDraw() {
-            if (showing && panel.isShown()) followPanel();
+            if (showing && panel.isShown() && ControlCenter.portrait(panel) && !editScreen) followPanel();
+            else if (showing) restoreHeader();
             return true;
         }
 
@@ -574,6 +576,7 @@ final class ControlPages {
         @Override public boolean hasOverlappingRendering() { return false; }
 
         void followPanel() {
+            if (!showing) return;
             // The plugin fades individual items before the panel spring settles. Read the
             // animated item, not the panel's alpha (already inherited by all five buttons).
             View source = page != FAVORITES && !exiting ? nativeEdit : mediaContent;
@@ -605,37 +608,22 @@ final class ControlPages {
             setOpacity(add, topAlpha); setOpacity(power, topAlpha);
             setEnabled(add, topAlpha > .9f && pull >= .99f && !exiting);
             setEnabled(power, add.isEnabled());
-            if (status != null && status.isAttachedToWindow()) {
-                moveStatus(shift);
-                if (Float.isNaN(ownedStatusAlpha) || Math.abs(status.getTransitionAlpha() - ownedStatusAlpha) > .001f)
-                    statusAlpha = status.getTransitionAlpha();
-                ownedStatusAlpha = statusAlpha * topAlpha;
-                if (status.getTransitionAlpha() != ownedStatusAlpha) status.setTransitionAlpha(ownedStatusAlpha);
-            }
+            if (header != null && status.isAttachedToWindow()) header.follow(shift, topAlpha, add.getTop() + actionSize * .5f);
         }
 
         private float statusBaseShift(Object commonParent) {
             float shift = 0f;
-            for (View v = status; v != null && v != commonParent;
+            // Only include the native ancestors. The icon container itself already
+            // has our absolute offset, or a fresh zero written by the host.
+            for (View v = status != null && status.getParent() instanceof View parent ? parent : null;
+                 v != null && v != commonParent;
                  v = v.getParent() instanceof View parent ? parent : null)
                 shift += v.getTranslationY();
-            return shift - statusShift;
-        }
-
-        private void moveStatus(float shift) {
-            float rest = status.getTranslationY() - statusShift;
-            statusShift = shift;
-            move(status, rest + shift);
+            return shift;
         }
 
         void restoreHeader() {
-            if (status != null) {
-                if (!Float.isNaN(ownedStatusAlpha) && status.getTransitionAlpha() == ownedStatusAlpha)
-                    status.setTransitionAlpha(statusAlpha);
-                if (statusShift != 0f) moveStatus(0f);
-            }
-            statusShift = 0f;
-            ownedStatusAlpha = Float.NaN;
+            if (header != null) header.restore();
         }
 
         private void setEnabled(View v, boolean value) { if (v.isEnabled() != value) v.setEnabled(value); }
@@ -685,7 +673,13 @@ final class ControlPages {
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             int margin = grid == null || grid.getWidth() <= 0 ? dp(28) : (getWidth() - grid.getWidth()) / 2;
-            int top = Math.max(0, Math.round(cardTop() * .26f) - actionSize / 2);
+            int center = Math.round(cardTop() * .26f);
+            if (android.os.Build.VERSION.SDK_INT >= 28 && getRootWindowInsets() != null
+                    && getRootWindowInsets().getDisplayCutout() != null) {
+                int safe = getRootWindowInsets().getDisplayCutout().getSafeInsetTop();
+                center = Math.max(center, Math.min(Math.round(cardTop() * .41f), safe + dp(11)));
+            }
+            int top = Math.max(0, center - actionSize / 2);
             int inset = Math.max(0, margin + dp(6) - actionSize / 2);
             position(add, inset, top, actionSize, actionSize);
             position(power, getWidth() - inset - actionSize, top, actionSize, actionSize);
