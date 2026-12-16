@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         restartStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         restartStatus.setVisibility(View.GONE);
         body.addView(restartStatus);
-        if (restartRequest != null) showRestartStatus(restartRequest);
+        if (restartRequest != null && !restartRequest.isDone()) showRestartStatus(restartRequest);
     }
 
     private void restartSystemUi() {
