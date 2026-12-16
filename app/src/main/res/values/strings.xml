@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="restart_system_ui">重启系统界面</string>
+    <string name="restart_confirm">确认重启</string>
+    <string name="restart_confirm_message">状态栏、导航栏和控制中心会短暂消失，随后自动恢复。手机不会整机重启。首次使用时，请在 root 管理器里授权本应用。</string>
+    <string name="restart_in_progress">正在重启系统界面… 如出现 root 授权提示，请允许。</string>
+    <string name="restart_finished">已检测到系统界面重新启动。</string>
+    <string name="restart_root_unavailable">没有获得 root 权限。请确认临时 root 仍有效，并在 SukiSU Nova 中授权本应用。</string>
+    <string name="restart_no_process">未找到可安全重启的系统界面进程。</string>
+    <string name="restart_awaiting_system_ui">已发出重启命令，暂未检测到系统界面恢复，请稍等。</string>
+    <string name="restart_timed_out">等待超时。请检查 root 授权和状态栏是否已恢复。</string>
+    <string name="restart_failed">未能重启系统界面。请确认 root 权限仍有效。</string>
     <string-array name="xposed_scope">
         <item>com.android.systemui</item>
     </string-array>

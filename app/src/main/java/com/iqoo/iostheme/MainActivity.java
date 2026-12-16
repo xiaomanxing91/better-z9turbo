@@ -1,18 +1,27 @@
 package com.iqoo.iostheme;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** 临时 root 设备的启用说明。 */
+import java.util.concurrent.CompletableFuture;
+
+/** Module previews and controls. */
 public class MainActivity extends Activity {
+    // Keep a single request across Activity recreation. Accessed on the UI thread.
+    private static CompletableFuture<SystemUiRestart.Result> restartRequest;
+    private Button restartButton;
+    private TextView restartStatus;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -27,7 +36,8 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v15     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v16     ·     深浅色预览", 14, 0xffa6a7af);
+        addRestartControl(body);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
                 final BatteryFace battery = new BatteryFace();
@@ -69,8 +79,55 @@ public class MainActivity extends Activity {
         label(body,"控制中心",18,0xffffffff);
         label(body,"竖屏时亮度在左，音量在右。下方圆形开关只显示图标，可在编辑页查看名称。",14,0xffc0c1c9);
         label(body,"启用模块",18,0xffffffff);
-        label(body,"在 LSPosed 中勾选系统界面。临时 root 请只用 SukiSU Nova 软重启。",14,0xffc0c1c9);
+        label(body,"在 LSPosed 中启用模块并勾选「系统界面」，然后点上方按钮重新加载。若需要框架软重启，请使用 SukiSU Nova。",14,0xffc0c1c9);
         setContentView(page);
+    }
+
+    private void addRestartControl(LinearLayout body) {
+        restartButton = new Button(this);
+        restartButton.setText(R.string.restart_system_ui);
+        restartButton.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle(R.string.restart_system_ui)
+                .setMessage(R.string.restart_confirm_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.restart_confirm, (dialog, which) -> restartSystemUi())
+                .show());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(12);
+        body.addView(restartButton, params);
+
+        restartStatus = new TextView(this);
+        restartStatus.setTextSize(13);
+        restartStatus.setTextColor(0xffc0c1c9);
+        restartStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        restartStatus.setVisibility(View.GONE);
+        body.addView(restartStatus);
+        if (restartRequest != null) showRestartStatus(restartRequest);
+    }
+
+    private void restartSystemUi() {
+        if (restartRequest != null && !restartRequest.isDone()) return;
+        restartRequest = CompletableFuture.supplyAsync(SystemUiRestart::run,
+                work -> new Thread(work, "restart-system-ui").start());
+        showRestartStatus(restartRequest);
+    }
+
+    private void showRestartStatus(CompletableFuture<SystemUiRestart.Result> request) {
+        restartButton.setEnabled(false);
+        restartStatus.setVisibility(View.VISIBLE);
+        restartStatus.setText(R.string.restart_in_progress);
+        request.whenComplete((result, error) -> runOnUiThread(() -> {
+            if (isDestroyed() || restartRequest != request) return;
+            restartButton.setEnabled(true);
+            restartStatus.setText(error != null || result == null ? R.string.restart_failed : switch (result) {
+                case RESTARTED -> R.string.restart_finished;
+                case ROOT_UNAVAILABLE -> R.string.restart_root_unavailable;
+                case PROCESS_NOT_FOUND -> R.string.restart_no_process;
+                case WAITING_FOR_SYSTEM_UI -> R.string.restart_awaiting_system_ui;
+                case TIMED_OUT -> R.string.restart_timed_out;
+                case FAILED -> R.string.restart_failed;
+            });
+        }));
     }
 
     private void label(LinearLayout body, String text, int size, int color) {
