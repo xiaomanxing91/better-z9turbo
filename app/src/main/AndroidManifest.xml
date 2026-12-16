@@ -12,7 +12,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v21 · 控制中心状态图标跟手滑入，服务提示居中" />
+            android:value="iQOO 状态栏 v22 · 控制中心右侧胶囊线性切页" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />

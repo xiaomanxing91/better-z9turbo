@@ -6,6 +6,41 @@ public final class PageMotionCheck {
         if (!ok) throw new AssertionError(label);
     }
 
+    private static void near(float actual, float expected, String label) {
+        check(Math.abs(actual - expected) < .0001f, label + ": " + actual + " vs " + expected);
+    }
+
+    private static int checkHandoffs() {
+        int samples = 0;
+        for (int from = 0; from < 3; from++) for (int to = 0; to < 3; to++) {
+            if (from == to) continue;
+            var move = new PageMotion.Handoff(from, to, 1, from);
+            check(move.duration <= 140, "slow scrub");
+            near(move.marker(32), from + Math.signum(to - from) * .5f, "uneven highlight speed");
+            float low = move.alpha(move.swapAt);
+            check(low > 0 && low <= .12f, "blank frame or obvious layout swap");
+            near(move.alpha(move.swapAt / 2), (1 + low) / 2, "nonlinear exit");
+            near(move.alpha(move.swapAt + 44), (1 + low) / 2, "nonlinear entry");
+            for (int hz : new int[]{60, 90, 120, 144}) {
+                for (float ms = 0; ms < move.duration; ms += 1000f / hz) {
+                    float marker = move.marker(ms), alpha = move.alpha(ms);
+                    int shown = ms < move.swapAt ? from : to;
+                    for (int next = 0; next < 3; next++) {
+                        if (next == to) continue;
+                        var turn = new PageMotion.Handoff(shown, next, alpha, marker);
+                        near(turn.marker(0), marker, "marker jumped on reversal");
+                        near(turn.alpha(0), alpha, "page flashed on reversal");
+                        if (shown == next) check(turn.alpha(10) >= alpha, "unnecessary fade on return");
+                        near(turn.marker(turn.duration), next, "wrong final page");
+                        near(turn.alpha(turn.duration), 1f, "page left dimmed");
+                        samples++;
+                    }
+                }
+            }
+        }
+        return samples;
+    }
+
     public static void main(String[] args) {
         int frames = 0;
         for (int hz : new int[]{60, 90, 120, 144}) {
@@ -36,6 +71,7 @@ public final class PageMotionCheck {
             check(active == 0 && changes == 4, "oscillating page boundary");
             check(PageMotion.target(113 * factor, 34 * factor, 48 * factor, 0, 3 * factor) == 2, "fast drag skipped last page");
         }
-        System.out.println("PASS: " + frames + " motion samples; rail sweeps at four densities, jitter and direct first-to-last jump");
+        System.out.println("PASS: " + frames + " motion samples, " + checkHandoffs()
+                + " scrub retargets; rail sweeps at four densities, jitter and direct first-to-last jump");
     }
 }

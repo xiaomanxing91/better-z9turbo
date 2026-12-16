@@ -11,7 +11,8 @@ final class ControlButton extends View {
     private ControlSymbol symbol;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private boolean circle, dimmed;
+    private boolean circle;
+    private int glyphAlpha = 255;
 
     ControlButton(Context context, ControlSymbol symbol) {
         super(context);
@@ -25,8 +26,11 @@ final class ControlButton extends View {
         if (symbol != value) { symbol = value; invalidate(); }
     }
 
-    void setDimmed(boolean value) {
-        if (dimmed != value) { dimmed = value; invalidate(); }
+    void setDimmed(boolean value) { setHighlight(value ? 0f : 1f); }
+
+    void setHighlight(float value) {
+        int alpha = 89 + Math.round(166 * PageMotion.clamp(value));
+        if (glyphAlpha != alpha) { glyphAlpha = alpha; invalidate(); }
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -45,6 +49,6 @@ final class ControlButton extends View {
             default -> .55f;
         };
         symbol.paint(c, paint, path, cx, cy, side * ratio,
-                dimmed ? 0x59ffffff : 0xffffffff, false);
+                (glyphAlpha << 24) | 0x00ffffff, false);
     }
 }

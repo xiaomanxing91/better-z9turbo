@@ -28,4 +28,43 @@ final class PageMotion {
         if (current >= 0 && Math.abs(index - current) <= .5f + (float) hysteresis / step) return current;
         return Math.max(0, Math.min(2, Math.round(index)));
     }
+
+    /** A short linear fade-through, starting from the actual displayed frame on retarget. */
+    static final class Handoff {
+        private static final float SWAP_ALPHA = .08f;
+        final int target, duration;
+        final float swapAt;
+        private final float fadeIn, slide;
+        private final float startAlpha, enterAlpha, startMarker;
+
+        Handoff(int page, int target, float alpha, float marker) {
+            this.target = target;
+            startAlpha = clamp(alpha);
+            startMarker = marker;
+            // Favorites and Connections share real native tiles. Swap their layout
+            // near the bottom of the fade, with no wait or blank frame in between.
+            enterAlpha = page == target ? startAlpha : Math.min(startAlpha, SWAP_ALPHA);
+            swapAt = 44 * (startAlpha - enterAlpha) / (1 - SWAP_ALPHA);
+            fadeIn = 88 * (1 - enterAlpha) / (1 - SWAP_ALPHA);
+            slide = 64 * Math.abs(target - marker);
+            duration = (int) Math.ceil(Math.max(swapAt + fadeIn, slide));
+        }
+
+        float alpha(float ms) {
+            if (ms < swapAt) return lerp(startAlpha, enterAlpha, ms / swapAt);
+            return fadeIn == 0 ? 1f : lerp(enterAlpha, 1f, (ms - swapAt) / fadeIn);
+        }
+
+        float marker(float ms) {
+            return lerp(startMarker, target, markerProgress(ms));
+        }
+
+        float markerProgress(float ms) { return slide == 0 ? 1f : clamp(ms / slide); }
+
+        private static float lerp(float from, float to, float p) {
+            if (p <= 0f) return from;
+            if (p >= 1f) return to;
+            return from + (to - from) * p;
+        }
+    }
 }
