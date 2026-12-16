@@ -41,7 +41,7 @@ final class CustomControls extends FrameLayout {
                 bound++; MusicPage music=new MusicPage(getContext());music.compact();music.show(media);v=music;
             }else{
                 if(source==null && !s.connection() && !s.id().equals("vpn")) unavailable++; else bound++;
-                v=new Tile(s,source);
+                v=new Tile(s,source,card==null?null:card.root);
             }
             var p = new FrameLayout.LayoutParams(s.w()*unit-2*gap, s.h()*unit-2*gap);
             p.leftMargin=s.x()*unit+gap; p.topMargin=s.y()*unit+gap; addView(v,p);
@@ -64,9 +64,11 @@ final class CustomControls extends FrameLayout {
         if(raw instanceof Iterable<?> records)for(Object r:records){Object t=XposedHelpers.getObjectField(r,"tile");Object view=XposedHelpers.getObjectField(r,"tileView");
             if(t!=null&&view instanceof View v){String id=String.valueOf(XposedHelpers.callMethod(t,"getTileSpec"));out.put(switch(id){case "light_seek_bar"->"brightness";case "volume_seek_bar"->"volume";default->id;},v);}}
     }
-    private final class Tile extends View {
+    private final class Tile extends FrameLayout {
+        private View material;
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        Tile(ControlLayout.Slot s,View v){super(CustomControls.this.getContext());source=v;slot=s;setContentDescription(name());setFocusable(true);if (s.connection()) {
+        Tile(ControlLayout.Slot s,View v,View fallback){super(CustomControls.this.getContext());source=v;slot=s;
+            if(connectionStyle || s.connection()) attachMaterial(v,fallback);setContentDescription(name());setFocusable(true);if (s.connection()) {
                 setOnClickListener(w->{if(openConnections!=null)openConnections.run();});
                 setOnLongClickListener(w->{performClick();return true;});
                 return;
@@ -76,10 +78,46 @@ final class CustomControls extends FrameLayout {
                 return;
             }
             setEnabled(source!=null);if(source==null)return;setOnClickListener(w->source.performClick());setOnLongClickListener(w->source.performLongClick());}
+        private void attachMaterial(View source, View fallback) {
+            try {
+                View sample = effectHost(source);
+                if(sample==null) sample=effectHost(fallback);
+                if(sample==null)return;
+                Object helper=XposedHelpers.callMethod(sample,"getMEffectHelper");
+                Object light=XposedHelpers.getObjectField(helper,"mMaterialParamsLight");
+                Object dark=XposedHelpers.getObjectField(helper,"mMaterialParamsDark");
+                Object current=XposedHelpers.getObjectField(helper,"mMaterialParams");
+                if((light==null||dark==null)&&current==null)return;
+                View surface=(View)XposedHelpers.newInstance(sample.getClass(),getContext());
+                if(light!=null&&dark!=null)XposedHelpers.callMethod(surface,"setLightAndDarkMaterialParam",light,dark);
+                else XposedHelpers.callMethod(surface,"setMaterialParam",current);
+                XposedHelpers.callMethod(surface,"refreshBlur",true);
+                if(!Boolean.TRUE.equals(XposedHelpers.callMethod(surface,"supportBlur")))return;
+                surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                addView(surface,new FrameLayout.LayoutParams(-1,-1));
+                material=surface;
+            }catch(RuntimeException|LinkageError|XposedHelpers.InvocationTargetError ignored){}
+        }
+        private View effectHost(View v) {
+            if(v==null)return null;
+            if(v.getClass().getName().equals("com.vivo.systemuiplugin.systemui.qs.ui.VivoEffectFrameLayout"))return v;
+            if(v instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+                View found=effectHost(group.getChildAt(i));if(found!=null)return found;
+            }
+            return null;
+        }
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+            super.onSizeChanged(w,h,oldW,oldH);
+            if(material!=null)try {
+                float r=slot.connection()?Math.min(w,h)*.24f:slot.square()?h*.17f:h*.5f;
+                XposedHelpers.callMethod(material,"setCustomRadius",r,r);
+            }catch(RuntimeException|LinkageError|XposedHelpers.InvocationTargetError ignored){}
+        }
         String name(){return slot.id().equals("vpn")?"VPN":ControlLayout.names.get(slot.id());}
         @Override public boolean onTouchEvent(MotionEvent e){if(source==null||!slot.slider())return super.onTouchEvent(e);
             MotionEvent mapped=MotionEvent.obtain(e);Matrix m=new Matrix();m.setScale(source.getWidth()/(float)getWidth(),source.getHeight()/(float)getHeight());mapped.transform(m);try{return source.dispatchTouchEvent(mapped);}finally{mapped.recycle();}}
-        @Override protected void onDraw(Canvas c){
+        @Override protected void dispatchDraw(Canvas c){
+            super.dispatchDraw(c);
             if((source!=null||slot.id().equals("vpn"))&&isShown()) postInvalidateDelayed(250);
             float h=getHeight(),w=getWidth(),u=Math.min(h,w);int state=0;String detail=source==null?"不可用":"";
             try{Object s=source==null?null:XposedHelpers.getObjectField(source,"mQSTileState");if(s!=null){state=XposedHelpers.getIntField(s,"state");Object secondary=XposedHelpers.getObjectField(s,"secondaryLabel");if(secondary instanceof CharSequence t)detail=t.toString();}}catch(RuntimeException ignored){}
@@ -119,24 +157,29 @@ final class CustomControls extends FrameLayout {
         }
         private void drawConnectionGroup(Canvas c,float w,float h){
             float unit=Math.min(w,h);
-            p.setStyle(Paint.Style.FILL);p.setColor(0x66404048);
+            p.setStyle(Paint.Style.FILL);p.setColor(material!=null?0x24202630:0xb32e3038);
             c.drawRoundRect(0,0,w,h,unit*.24f,unit*.24f,p);
             ControlSymbol[] symbols={ControlSymbol.AIRPLANE,ControlSymbol.SHARE,ControlSymbol.WIFI,ControlSymbol.MORE};
             for(int i=0;i<symbols.length;i++) {
                 float x=w*(i%2==0?.27f:.73f),y=h*(i<2?.27f:.73f);
-                p.setColor(0x40ffffff);c.drawCircle(x,y,unit*.18f,p);
+                p.setStyle(Paint.Style.FILL);p.setColor(0xc976808e);c.drawCircle(x,y,unit*.18f,p);
                 symbols[i].paint(c,p,path,x,y,unit*.20f,Color.WHITE,false);
             }
         }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
             boolean square=slot.square();float u=square?h*.5f:h;
             float radius=square?u*.34f:h*.5f;
-            p.setStyle(Paint.Style.FILL);p.setColor(0x42ffffff);c.drawRoundRect(0,0,w,h,radius,radius,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(material!=null?0x22202630:0xb32e3038);c.drawRoundRect(0,0,w,h,radius,radius,p);
             float cx=u*.53f,cy=square?u*.49f:h*.5f;
-            p.setColor(on?switch(slot.id()){case "wifi","bluetooth","vivo_share"->0xff3696ea;case "cellular","hotspot"->0xff46b85e;case "offline"->0xffec8a3c;default->0xff527ed6;}:0x38ffffff);
+            p.setColor(on?0xffedf1f7:0xc976808e);
             c.drawCircle(cx,cy,u*.29f,p);
             ControlSymbol glyph=slot.id().equals("vpn")?ControlSymbol.ANTENNA:ControlSymbol.forSpec(slot.id());
-            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,Color.WHITE,on);
+            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,on?switch(slot.id()){
+                case "wifi","bluetooth","vivo_share"->0xff1256a5;
+                case "cellular","hotspot"->0xff196b3b;
+                case "offline"->0xffa64315;
+                default->0xff365696;
+            }:state==0?0xffeff1f5:Color.WHITE,on);
             float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
             p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
             c.drawText(name(),x,y,p);

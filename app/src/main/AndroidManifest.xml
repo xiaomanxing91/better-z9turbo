@@ -12,7 +12,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v28 · 控制中心自定义布局" />
+            android:value="iQOO 状态栏 v29 · 控制中心自定义布局" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
