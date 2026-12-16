@@ -60,6 +60,7 @@ final class ControlPages {
     private int page, savedY;
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
     private boolean editScreen, exiting, musicEntry;
+    private boolean detailSuspended;
     private float downX, downY;
 
     private ControlPages(FrameLayout panel) {
@@ -318,7 +319,8 @@ final class ControlPages {
     private void refreshChrome() {
         boolean active = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownEditor()
                 && panel.isAttachedToWindow() && scroller != null && ControlCenter.portrait(panel);
-        boolean enable = active && !shownDetail();
+        detailSuspended = active && shownDetail();
+        boolean enable = active && !detailSuspended;
         showing = enable;
         if (chrome.getVisibility() != (enable ? View.VISIBLE : View.GONE))
             chrome.setVisibility(enable ? View.VISIBLE : View.GONE);
@@ -760,7 +762,10 @@ final class ControlPages {
         }
 
         @Override public boolean onPreDraw() {
-            if (showing && panel.isShown() && ControlCenter.portrait(panel) && !editScreen) followPanel();
+            // Native detail dismissal may only change visibility, without laying out the grid.
+            if ((showing || detailSuspended) && detailSuspended != shownDetail()) {
+                refreshChrome();
+            } else if (showing && panel.isShown() && ControlCenter.portrait(panel) && !editScreen) followPanel();
             else if (showing) restoreHeader();
             return true;
         }
