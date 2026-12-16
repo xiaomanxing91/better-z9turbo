@@ -567,6 +567,7 @@ final class ControlPages {
 
     private final class Chrome extends ViewGroup implements ViewTreeObserver.OnPreDrawListener {
         final ControlButton add, power;
+        private View nativeContent;
         final TextView serviceLabel;
         RunningService service;
         final NativeValue pageY = new NativeValue();
@@ -611,6 +612,10 @@ final class ControlPages {
 
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            try {
+                if (XposedHelpers.callMethod(panel, "getPanelCContainer") instanceof View content
+                        && content != panel && content != this) nativeContent = content;
+            } catch (RuntimeException | LinkageError ignored) { /* Keep vertical motion on other builds. */ }
             getViewTreeObserver().addOnPreDrawListener(this);
         }
 
@@ -618,6 +623,7 @@ final class ControlPages {
             ViewTreeObserver observer = getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
             restoreHeader();
+            nativeContent = null;
             super.onDetachedFromWindow();
         }
 
@@ -633,6 +639,9 @@ final class ControlPages {
         void followPanel() {
             if (!showing) return;
             updateCustom();
+            // OriginOS fades this native container during horizontal switching.
+            // Chrome is its sibling and does not otherwise inherit that fade.
+            setOpacity(this, nativeContent == null ? 1f : nativeContent.getAlpha());
             // The plugin fades individual items before the panel spring settles. Read the
             // animated item, not the panel's alpha (already inherited by all five buttons).
             View source = page != FAVORITES && !exiting ? nativeEdit : mediaContent;
@@ -799,7 +808,7 @@ final class ControlPages {
         }
 
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (exiting || pull < .99f)) return false;
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (exiting || pull < .99f || getAlpha() < .9f)) return false;
             return super.dispatchTouchEvent(event);
         }
 
@@ -813,6 +822,7 @@ final class ControlPages {
         }
 
         boolean hits(float x, float y) {
+            if (getAlpha() < .9f) return false;
             return hit(custom, x, y, false) || add.isEnabled() && hit(add, x, y, false) || power.isEnabled() && hit(power, x, y, false)
                     || serviceLabel.isEnabled() && hit(serviceLabel, x, y, false)
                     || rail.getAlpha() > .01f && hit(rail, x, y, false);

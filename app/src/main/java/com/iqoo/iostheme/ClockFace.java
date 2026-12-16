@@ -39,14 +39,14 @@ final class ClockFace implements TransformationMethod {
     }
 
     static void compact(TextView clock) {
-        clock.setTextSize(15.5f);
+        clock.setTextSize(16.5f);
         clock.setIncludeFontPadding(false);
         clock.setSingleLine(true);
         // Keep the status drawable in the same measured line. Repeated font
         // changes must not accumulate the inset or leave a stale moon size.
         int start = clock.getPaddingStart();
         if (clock.getTag(INSET) instanceof int[] previous && start == previous[1]) start = previous[0];
-        int padded = start + Math.round(3f * clock.getResources().getDisplayMetrics().density);
+        int padded = start + Math.round(5f * clock.getResources().getDisplayMetrics().density);
         clock.setTag(INSET, new int[]{start, padded});
         clock.setPaddingRelative(padded, clock.getPaddingTop(), clock.getPaddingEnd(), clock.getPaddingBottom());
         if (clock.getCompoundDrawablesRelative()[2] instanceof StatusGlyph.Indicator indicator)
