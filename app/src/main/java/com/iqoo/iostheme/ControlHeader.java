@@ -17,7 +17,10 @@ final class ControlHeader {
     private final ViewGroup root, first, second, rightIcons;
     private final View firstNet, secondNet, meter, extras, extraIcons, wireless, privacy;
     private final View sim1, sim2;
-    private final CarrierBadge line1, line2;
+    private CarrierBadge line1, line2;
+    private boolean loadingLabels;
+    private boolean reloadLabels;
+    private SimLabels labels = SimLabels.EMPTY;
     private HeaderRows rows;
     private final NativeProperty slide, opacity, fade, placeholder;
     private final NativeProperty netX, net2X, statesAlpha, statesX, statesY, statesScaleX, statesScaleY;
@@ -99,13 +102,31 @@ final class ControlHeader {
         statesScaleY = new NativeProperty(extraIcons, NativeProperty.SCALE_Y);
         sim1 = find(root, "mobile_group_1");
         sim2 = find(root, "mobile_group_2");
-        android.content.SharedPreferences prefs = null;
+    }
+
+    private static SimLabels readLabels(android.content.Context context) {
+        try (var cursor = context.getContentResolver().query(SimLabelProvider.URI, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst())
+                return SimLabels.of(true, cursor.getString(0), cursor.getString(1));
+        } catch (RuntimeException | LinkageError ignored) { }
         try {
             var saved = new de.robv.android.xposed.XSharedPreferences("com.iqoo.iostheme", SimLabelEditor.FILE);
-            if (saved.getBoolean(SimLabelEditor.ENABLED, false)) prefs = saved;
-        } catch (RuntimeException | LinkageError ignored) { }
-        line1 = CarrierBadge.of(sim1, 1, prefs);
-        line2 = CarrierBadge.of(sim2, 2, prefs);
+            return saved.contains(SimLabelEditor.ENABLED) ? SimLabelProvider.from(saved) : null;
+        } catch (RuntimeException | LinkageError ignored) { return null; }
+    }
+
+    void refreshLabels() {
+        if (loadingLabels) { reloadLabels = true; return; }
+        loadingLabels = true;
+        android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+            SimLabels next = readLabels(root.getContext());
+            root.post(() -> {
+                loadingLabels = false;
+                if (next != null) labels = next;
+                if (reloadLabels) { reloadLabels = false; refreshLabels(); }
+                align();
+            });
+        });
     }
 
     private void install() {
@@ -129,6 +150,7 @@ final class ControlHeader {
         for (View view : new View[]{root, first, second, firstNet, secondNet, meter, rightIcons,
                 extras, extraIcons, wireless, sim1, sim2, privacy})
             if (view != null) view.addOnLayoutChangeListener(layout);
+        refreshLabels();
         meter.addOnLayoutChangeListener(batteryLayout);
         sizePanelBattery();
         align();
@@ -261,8 +283,8 @@ final class ControlHeader {
                 && extras.getVisibility() == View.VISIBLE && extraIcons.getVisibility() == View.VISIBLE && extraIcons.getWidth() > 0;
         rows = HeaderRows.place(dual || hasExtras, secondPrimary, dy, first.getHeight(), top());
         int limit = Math.max(0, firstNet.getWidth() - Math.round(44 * density));
-        if (line1 != null) line1.update(dual, limit);
-        if (line2 != null) line2.update(dual, limit);
+        line1 = CarrierBadge.bind(root, line1, 1, portrait ? labels.first() : "", limit);
+        line2 = CarrierBadge.bind(root, line2, 2, portrait ? labels.second() : "", limit);
         // The first native row owns Wi-Fi and the battery even when SIM 2 carries data.
         firstNet.setTranslationY(rows.firstNet());
         secondNet.setTranslationY(rows.secondNet());

@@ -1,6 +1,7 @@
 package com.iqoo.iostheme;
 
 import android.graphics.*;
+import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,6 +19,12 @@ final class PanelSurface {
     private static int logged;
     private boolean nativeBase;
     private float radius;
+    private int mode;
+    private static int night(View view) {
+        // Plugin ContextThemeWrappers can stay in night mode across a system switch.
+        int system = android.content.res.Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return system != 0 ? system : view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    }
     void bind(ControlCenter.ConnectionCard card, View fallback) {
         View next = card == null ? fallback : card.root.getParent() instanceof View parent ? parent : card.card;
         if (sample == next) return;
@@ -25,15 +32,22 @@ final class PanelSurface {
         readMaterial();
     }
 
-    private static boolean copyMaterial(View source, View target) {
+    private static boolean copyMaterial(View source, View target, int mode) {
         try {
             Object helper = XposedHelpers.callMethod(source, "getMEffectHelper");
             if (helper == null) return false;
             Object light = parameter(helper, "mMaterialParamsLight");
             Object dark = parameter(helper, "mMaterialParamsDark");
             Object current = parameter(helper, "mMaterialParams");
-            if (light != null && dark != null) XposedHelpers.callMethod(target, "setLightAndDarkMaterialParam", light, dark);
-            else if (current != null) XposedHelpers.callMethod(target, "setMaterialParam", current);
+            // Unregistered copies do not receive the plugin's theme callback.
+            // Give the helper the active variant explicitly on each mode change.
+            Object selected = mode == Configuration.UI_MODE_NIGHT_NO ? light :
+                    mode == Configuration.UI_MODE_NIGHT_YES ? dark : null;
+            if (selected != null) XposedHelpers.callMethod(target, "setMaterialParam", selected);
+            else if (light != null && dark != null) XposedHelpers.callMethod(target, "setLightAndDarkMaterialParam", light, dark);
+            else if (current != null && (mode == 0 || mode == (source.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK)) && current != (mode == Configuration.UI_MODE_NIGHT_NO ? dark : light))
+                XposedHelpers.callMethod(target, "setMaterialParam", current);
             else return false;
             return true;
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
@@ -83,7 +97,7 @@ final class PanelSurface {
     private static void report(int mode) {
         if ((logged & mode) != 0) return;
         logged |= mode;
-        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v38 surface " +
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v39 surface " +
                 (mode == 1 ? "frame+image blur" : mode == 2 ? "frame+image drawable" : "resource fallback"));
     }
 
@@ -101,24 +115,28 @@ final class PanelSurface {
     }
 
     void resize(float next) {
-        if (effect == null || next <= 0 || !effect.isAttachedToWindow() || radius == next) return;
+        if (sample == null || next <= 0) return;
+        if (mode != night(sample)) readMaterial();
+        if (effect == null || !effect.isAttachedToWindow() || radius == next) return;
         radius = next;
         effect.invalidateOutline();
         nativeBase = false;
         try {
             if (sample instanceof ViewGroup host && host.getChildAt(0) instanceof ImageView src && image instanceof ImageView dst) {
                 effect.setVisibility(View.VISIBLE);
-                effect.setBackground(cloneOf(host.getBackground(),effect));
-                effect.setForeground(cloneOf(host.getForeground(),effect));
-                dst.setBackground(cloneOf(src.getBackground(),dst));
-                dst.setImageDrawable(cloneOf(src.getDrawable(),dst));
-                dst.setImageTintList(src.getImageTintList());
+                boolean sameTheme = mode == (host.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+                effect.setBackground(sameTheme ? cloneOf(host.getBackground(),effect) : null);
+                effect.setForeground(sameTheme ? cloneOf(host.getForeground(),effect) : null);
+                dst.setBackground(sameTheme ? cloneOf(src.getBackground(),dst) : null);
+                dst.setImageDrawable(sameTheme ? cloneOf(src.getDrawable(),dst) : null);
+                dst.setImageTintList(sameTheme ? src.getImageTintList() : null);
                 dst.setImageAlpha(src.getImageAlpha());
                 dst.setScaleType(src.getScaleType());
-                boolean frameParams = copyMaterial(host,effect), imageParams = copyMaterial(src,dst);
+                boolean frameParams = copyMaterial(host,effect,mode), imageParams = copyMaterial(src,dst,mode);
                 boolean frameBlur = refresh(effect,next), imageBlur = refresh(dst,next);
                 boolean blur = frameParams && frameBlur || imageParams && imageBlur;
-                nativeBase = blur || dst.getDrawable()!=null || dst.getBackground()!=null || effect.getBackground()!=null;
+                nativeBase = blur || (mode != Configuration.UI_MODE_NIGHT_NO &&
+                        (dst.getDrawable()!=null || dst.getBackground()!=null || effect.getBackground()!=null));
                 report(blur ? 1 : nativeBase ? 2 : 4);
             }
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
@@ -128,12 +146,24 @@ final class PanelSurface {
 
     void readMaterial() {
         if (sample == null) return;
+        mode = night(sample);
         var res = sample.getResources();
         cardBase = null;
+        cardTint = Color.TRANSPARENT;
         radius = 0;
+        nativeBase = false;
         try {
+            boolean sameTheme = mode == (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+            if (!sameTheme) {
+                Configuration config = new Configuration();
+                config.uiMode = mode;
+                res = sample.getContext().createConfigurationContext(config).getResources();
+            }
             int id = res.getIdentifier("vivo_qs_tile_color_disabled", "color", "com.vivo.systemuiplugin");
-            if (id != 0) cardTint = res.getColor(id, sample.getContext().getTheme());
+            if (id != 0) cardTint = res.getColor(id, null);
+            // A detached night drawable can outlive a configuration change. Use the
+            // plugin's day resource until the live light material becomes available.
+            if (!sameTheme || mode == Configuration.UI_MODE_NIGHT_NO && id != 0) return;
             var bg = sample.getBackground();
             if (sample instanceof ViewGroup host && host.getChildCount() > 0
                     && host.getChildAt(0) instanceof ImageView layer) {
@@ -151,6 +181,7 @@ final class PanelSurface {
 
     void draw(Canvas c, Paint p, float w, float h, float radius) {
         p.setStyle(Paint.Style.FILL);
+        if (sample != null && night(sample) != mode) resize(radius);
         if (nativeBase) return;
         if (cardBase != null) {
             cardBase.setBounds(0, 0, (int) w, (int) h);

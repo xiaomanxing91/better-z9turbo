@@ -136,9 +136,9 @@ public final class MainHook implements IXposedHookLoadPackage {
                                     ControlPages.pulled(window.thisObject, 0f);
                             }));
                     hook(loader, ControlCenter.PANEL, "onShowQsPanelAnim", int.class,
-                            after(panel -> ControlPages.visible((View) panel.thisObject, true)));
+                            after(panel -> ControlPages.secondary((View) panel.thisObject, false)));
                     hook(loader, ControlCenter.PANEL, "onHideQsPanelAnim", int.class,
-                            after(panel -> ControlPages.visible((View) panel.thisObject, false)));
+                            after(panel -> ControlPages.secondary((View) panel.thisObject, true)));
                     // Dragging across the expansion threshold bypasses onShow/HideQsPanelAnim.
                     hook(loader, ControlCenter.PANEL, "runEnterAppearAnimation", boolean.class,
                             after(panel -> ControlPages.appearing((View) panel.thisObject, true)));
@@ -646,5 +646,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v38] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v39] " + message); }
 }

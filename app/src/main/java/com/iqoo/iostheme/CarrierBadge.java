@@ -5,32 +5,40 @@ import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.LinearLayout;
+import android.widget.ImageView;
+import android.view.Gravity;
 
 /** Reserve real text layout space for the SIM tag. */
 final class CarrierBadge extends Drawable {
     private final TextView carrier;
-    private final int originalMax, originalGap;
+    private final int originalMax;
     private final TextUtils.TruncateAt originalEllipsize;
-    private final Drawable[] original;
+    private final LinearLayout row;
+    private final ImageView badge;
+    private final int gap, width, height;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
     private final String label;
-    private boolean showing;
 
-    static CarrierBadge of(View group, int index, android.content.SharedPreferences prefs) {
-        if (prefs == null || group == null || !(MainHook.find(group, "carrier_" + index) instanceof TextView text)) return null;
-        try {
-            String name = prefs.getString("slot" + (index - 1), "").trim();
-            if (name.isEmpty() || name.length() > SimLabelEditor.MAX) return null;
-            return new CarrierBadge(text, name);
-        } catch (RuntimeException ignored) { return null; }
+    static CarrierBadge bind(View root, CarrierBadge old, int index, String name, int limit) {
+        if (old == null && name.isEmpty()) return null;
+        View v = MainHook.find(root, "carrier_" + index);
+        if (old != null && (old.carrier != v || old.row != v.getParent()
+                || old.badge.getParent() != old.row || !old.label.equals(name))) {
+            old.remove();
+            old = null;
+        }
+        if (name.isEmpty() || !(v instanceof TextView text) || !(v.getParent() instanceof LinearLayout row)) return null;
+        CarrierBadge next = old == null ? new CarrierBadge(row, text, name) : old;
+        next.update(limit);
+        return next;
     }
 
-    private CarrierBadge(TextView text, String name) {
+    private CarrierBadge(LinearLayout parent, TextView text, String name) {
         carrier = text;
         label = name;
-        original = text.getCompoundDrawablesRelative();
-        originalGap = text.getCompoundDrawablePadding();
+        row = parent;
         originalMax = text.getMaxWidth();
         originalEllipsize = text.getEllipsize();
         d = text.getResources().getDisplayMetrics().density;
@@ -38,24 +46,40 @@ final class CarrierBadge extends Drawable {
         p.setTextSize(9.5f*d);
         p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         p.setStrokeWidth(Math.max(1f,.8f*d));
-        setBounds(0,0,Math.round(p.measureText(label)+6*d),Math.round(13*d));
+        width = Math.round(p.measureText(label)+6*d);
+        height = Math.round(13*d);
+        setBounds(0,0,width,height);
+        gap = Math.round(3*d);
+        badge = new ImageView(text.getContext());
+        badge.setImageDrawable(this);
+        badge.setContentDescription(name);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width,height);
+        params.gravity = Gravity.CENTER_VERTICAL;
+        params.rightMargin = gap;
+        row.addView(badge,row.indexOfChild(text),params);
+        carrier.setEllipsize(TextUtils.TruncateAt.END);
     }
 
-    void update(boolean dual, int limit) {
-        boolean visible = dual && limit - carrier.getLeft() >= getBounds().width() + 32*d;
-        if (visible != showing) {
-            showing = visible;
-            carrier.setCompoundDrawablesRelative(visible ? this : original[0],original[1],original[2],original[3]);
-            carrier.setCompoundDrawablePadding(visible ? Math.round(3*d) : originalGap);
-            carrier.setEllipsize(visible ? TextUtils.TruncateAt.END : originalEllipsize);
-            carrier.invalidate();
+    private void update(int limit) {
+        int left = badge.isLaidOut() ? badge.getLeft() : carrier.getLeft();
+        if (limit > left + width + gap) {
+            int available = SimLabels.carrierWidth(limit,left,width,gap,originalMax);
+            if (available != carrier.getMaxWidth()) carrier.setMaxWidth(available);
         }
-        int width = visible ? Math.max(1,limit - carrier.getLeft()) : originalMax;
-        if (width > 0 && carrier.getMaxWidth() != width) carrier.setMaxWidth(width);
+        int visibility = carrier.getVisibility();
+        if (badge.getVisibility()!=visibility) badge.setVisibility(visibility);
+        if (p.getColor() != carrier.getCurrentTextColor()) badge.invalidate();
     }
 
+    private void remove() {
+        if (badge.getParent() == row) row.removeView(badge);
+        carrier.setEllipsize(originalEllipsize);
+        carrier.setMaxWidth(originalMax >= 0 ? originalMax : Integer.MAX_VALUE);
+    }
+
+    @Override public int getIntrinsicWidth() { return width; }
+    @Override public int getIntrinsicHeight() { return height; }
     @Override public void draw(Canvas canvas) {
-        if (!showing) return;
         Rect b = getBounds();
         float inset = p.getStrokeWidth()/2;
         p.setColor(carrier.getCurrentTextColor());

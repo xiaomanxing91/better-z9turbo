@@ -8,15 +8,15 @@ import android.widget.*;
 
 final class SimLabelEditor {
     static final String FILE = "sim_labels", ENABLED = "enabled";
-    static final int MAX = 4;
+    static final int MAX = SimLabels.MAX;
+
+    static SharedPreferences preferences(Context context) {
+        try { return context.getSharedPreferences(FILE, Context.MODE_WORLD_READABLE); }
+        catch (SecurityException ignored) { return context.getSharedPreferences(FILE, Context.MODE_PRIVATE); }
+    }
 
     static void show(MainActivity a) {
-        SharedPreferences prefs;
-        try { prefs = a.getSharedPreferences(FILE, Context.MODE_WORLD_READABLE); }
-        catch (SecurityException e) {
-            Toast.makeText(a,"请在 LSPosed 中启用模块后重新打开应用",Toast.LENGTH_LONG).show();
-            return;
-        }
+        SharedPreferences prefs = preferences(a);
         LinearLayout form = new LinearLayout(a);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * a.getResources().getDisplayMetrics().density);
@@ -26,7 +26,7 @@ final class SimLabelEditor {
         enabled.setChecked(prefs.getBoolean(ENABLED,false));
         form.addView(enabled);
         TextView hint = new TextView(a);
-        hint.setText("每张卡最多 4 个字，留空则隐藏。标识跟随卡槽，切换数据卡时会一起换行。保存后重启系统界面生效。");
+        hint.setText("每张卡最多 4 个字，可只填一张。标识跟随卡槽，留空则隐藏。保存后重新下拉控制中心查看。");
         hint.setPadding(0,pad/2,0,pad/2);
         form.addView(hint);
         EditText[] labels = new EditText[2];
@@ -53,7 +53,7 @@ final class SimLabelEditor {
                 .setNegativeButton("取消",null).setPositiveButton("保存",(dialog,which)->{
                     var edit = prefs.edit().putBoolean(ENABLED, enabled.isChecked());
                     for (int i=0; i<2; i++) edit.putString("slot"+i, labels[i].getText().toString().trim());
-                    Toast.makeText(a,edit.commit() ? "已保存，请重启系统界面" : "保存失败",Toast.LENGTH_LONG).show();
+                    Toast.makeText(a,edit.commit() ? "已保存，请重新下拉控制中心" : "保存失败",Toast.LENGTH_LONG).show();
                 }).show();
     }
 }

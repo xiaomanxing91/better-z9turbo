@@ -15,7 +15,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v38 · 控制中心自定义布局与双卡标识" />
+            android:value="iQOO 状态栏 v39 · 控制中心自定义布局与双卡标识" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
@@ -24,6 +24,11 @@
             android:resource="@array/xposed_scope" />
 
         <meta-data android:name="xposedsharedprefs" android:value="true" />
+
+        <provider android:name=".SimLabelProvider"
+            android:authorities="com.iqoo.iostheme.simlabels"
+            android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE" />
 
         <activity
             android:name=".MainActivity"

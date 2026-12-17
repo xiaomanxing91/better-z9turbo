@@ -33,7 +33,10 @@ final class ControlButton extends FrameLayout {
 
     @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
-        if (surface != null) surface.readMaterial();
+        if (surface != null) {
+            surface.readMaterial();
+            requestLayout();
+        }
         invalidate();
     }
 
