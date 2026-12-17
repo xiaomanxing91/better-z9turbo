@@ -49,13 +49,27 @@ final class PanelSurface {
     private boolean nativeBase;
     private float radius;
     private int mode;
+    private boolean wide;
     private static int night(View view) {
         // Plugin ContextThemeWrappers can stay in night mode across a system switch.
         int system = android.content.res.Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return system != 0 ? system : view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
     }
     void bind(ControlCenter.ConnectionCard card, View fallback) {
+        bind(card,fallback,false);
+    }
+
+    void bind(ControlCenter.ConnectionCard card, View fallback, boolean strip) {
         View next = card == null ? fallback : card.root.getParent() instanceof View parent ? parent : card.card;
+        wide = false;
+        if (strip && card != null) {
+            View zen = ControlCenter.child(card.grid,"zen_mode_container");
+            if (zen != null && zen.getParent() instanceof View group && group.getParent() instanceof FrameLayout frame
+                    && frame.getChildAt(0) instanceof ImageView && frame.getWidth() > frame.getHeight()) {
+                next = frame;
+                wide = true;
+            }
+        }
         if (sample == next) return;
         sample = next;
         readMaterial();
@@ -85,13 +99,14 @@ final class PanelSurface {
     // Inflate the real plugin tree so its style, child LayoutParams, edge layer
     // and onFinishInflate callbacks are the same as on the first page. Only
     // the effect shell is attached. Never attach a second set of tile buttons.
-    private static FrameLayout inflateShell(FrameLayout host) {
+    private FrameLayout inflateShell(FrameLayout host) {
         var context = host.getContext();
-        int id = host.getResources().getIdentifier("vivo_super_qs_tile_connect_layout", "layout", "com.vivo.systemuiplugin");
+        String layout = wide ? "vivo_super_qs_tile_focus_layout" : "vivo_super_qs_tile_connect_layout";
+        int id = host.getResources().getIdentifier(layout, "layout", "com.vivo.systemuiplugin");
         if (id == 0) return null;
         FrameLayout staging = new FrameLayout(context);
         android.view.LayoutInflater.from(context).cloneInContext(context).inflate(id,staging,true);
-        View content = ControlCenter.child(staging,"root_view");
+        View content = ControlCenter.child(staging,wide ? "super_qs_tile_group" : "root_view");
         if (content == null || !(content.getParent() instanceof FrameLayout frame)
                 || frame.getClass() != host.getClass() || !(frame.getChildAt(0) instanceof ImageView)) return null;
         frame.removeView(content);
@@ -124,7 +139,7 @@ final class PanelSurface {
     private static void report(int mode) {
         if ((logged & mode) != 0) return;
         logged |= mode;
-        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v41 surface " +
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v42 surface " +
                 (mode == 8 ? "live connection material verified" : mode == 1 ? "frame+image blur" :
                         mode == 2 ? "frame+image drawable" : "resource fallback"));
     }
@@ -144,6 +159,11 @@ final class PanelSurface {
         return hasMaterial(layer);
     }
 
+    private static void resumeEdge(View layer) {
+        try { XposedHelpers.callMethod(layer,"resumeBorderHLDraw"); }
+        catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+    }
+
     void resize(float next) {
         if (sample == null || next <= 0) return;
         if (mode != night(sample)) readMaterial();
@@ -160,6 +180,8 @@ final class PanelSurface {
                 copyMaterial(src,dst,mode);
                 boolean frameBlur = refresh(effect,next), imageBlur = refresh(dst,next);
                 boolean liveFrame = applyLiveStyle(host,effect), liveImage = applyLiveStyle(src,dst);
+                resumeEdge(effect);
+                resumeEdge(dst);
                 if (liveFrame || liveImage) report(8);
                 frameBlur |= liveFrame;
                 imageBlur |= liveImage;

@@ -8,9 +8,13 @@ import android.graphics.Path;
 
 /** The compact group and the connection page use the same switch faces. */
 final class ConnectionFace {
-    // Composite the plane's white wash once. Native tiles already have different
-    // backplates, so drawing a second translucent wash over each changes its tone.
-    private static final int OFF = 0xff79797b;
+    // The live tile and the large-page button have different backplates.
+    // Resolve the same opaque face on both so neither darkens on a second pull.
+    private static int offColor() {
+        int flags = android.content.res.Resources.getSystem().getConfiguration().uiMode;
+        return (flags & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES ? 0xff79797b : 0xffadaeb2;
+    }
     static final ControlSymbol[] GROUP = {ControlSymbol.AIRPLANE, ControlSymbol.SHARE, ControlSymbol.WIFI,
             ControlSymbol.CELLULAR, ControlSymbol.BLUETOOTH, ControlSymbol.HOTSPOT, ControlSymbol.MORE};
     private static final Bitmap[] masks = new Bitmap[ControlSymbol.values().length];
@@ -20,12 +24,12 @@ final class ConnectionFace {
     static { white.setColor(Color.WHITE); }
 
     static int color(ControlSymbol symbol, boolean on) {
-        if (!on) return OFF;
+        if (!on) return offColor();
         return switch (symbol) {
             case AIRPLANE -> 0xffffb54d;
             case CELLULAR, HOTSPOT -> 0xff5bcc77;
             case WIFI, SHARE, BLUETOOTH, VPN -> 0xff4c99ff;
-            default -> OFF;
+            default -> offColor();
         };
     }
 

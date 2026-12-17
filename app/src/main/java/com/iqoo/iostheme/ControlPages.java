@@ -30,8 +30,7 @@ final class ControlPages {
     private ViewGroup grid;
     private View scroller, media, mediaContent, footer, nativeEdit;
     private ControlCenter.ConnectionCard connection;
-    private CardTransform transform;
-    private final NativeMusic music = new NativeMusic();
+    private MusicCard musicCard;
     private CustomControls connectionPage;
     private boolean connectionHeld;
     private final Runnable openConnection = () -> {
@@ -46,12 +45,11 @@ final class ControlPages {
     private ControlLayout savedLayout;
     private boolean retriedCustom;
     private ValueAnimator animation;
-    private float pull, preview, scale = 1f, opacity = 1f, scrubAlpha = 1f;
+    private float pull, preview, scale = 1f, opacity = 1f;
     private View status, contentTarget;
     private ControlHeader header;
     private float initialX, initialY, initialAlpha;
     private int pending = -1;
-    private int afterMusic = -1;
     private int page, savedY;
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
     private boolean exiting;
@@ -147,9 +145,9 @@ final class ControlPages {
             p.closingHeader = p.header;
             p.closingHeader.suppressClosingFrame();
         }
+        if (open && p.closing && p.connection != null) p.connection.refreshFaces();
         p.closing = !open;
         if (!open) {
-            p.afterMusic = -1;
             p.secondary = false;
             p.pull = 0f;
             p.entrance.reset();
@@ -196,7 +194,6 @@ final class ControlPages {
         if (p == null) return;
         p.edit.changed(editing);
         if (editing) {
-            p.afterMusic = -1;
             p.clearPage(true);
             p.refreshChrome();
             if (p.custom != null) {
@@ -249,13 +246,6 @@ final class ControlPages {
     static boolean windowTouch(View window, MotionEvent event) {
         Object panel = XposedHelpers.getObjectField(window, "mVivoQSPanel");
         if (!(panel instanceof View view) || !(view.getTag(BOUND) instanceof ControlPages p)) return false;
-        // The native detail may take over dispatch mid-drag. Continue sending
-        // this pointer to the rail that received DOWN until its actual release.
-        if (p.chrome.rail.scrubbing && p.music.rail != null && event.getActionMasked() != MotionEvent.ACTION_DOWN) {
-            p.music.forward(p.chrome.rail,event);
-            return true;
-        }
-        if (p.music.touch(event)) return true;
         return p.handlePull(window, event);
     }
 
@@ -311,8 +301,8 @@ final class ControlPages {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             dragX = event.getRawX(); dragY = event.getRawY();
-            stretchCandidate = page == CONNECTIONS && showing && !exiting && pull >= .99f
-                    && pending < 0 && chrome.rail.handoff == null
+            stretchCandidate = page != FAVORITES && showing && !exiting && pull >= .99f
+                    && pending < 0
                     && !chrome.hits(dragX, dragY);
             panel.removeCallbacks(openConnection);
             connectionHeld = false;
@@ -328,10 +318,10 @@ final class ControlPages {
                 downX=x; downY=y;
                 panel.postDelayed(openConnection, ViewConfiguration.getLongPressTimeout());
             }
-            boolean pageReady = pending < 0 && opacity * scrubAlpha > .95f
-                    && !chrome.rail.scrubbing && chrome.rail.handoff == null;
+            boolean pageReady = pending < 0 && opacity > .95f
+                    && !chrome.rail.scrubbing;
             if (page == FAVORITES && !opening) return false;
-            if (chrome.hits(x, y) || page == MUSIC || (pageReady && page == CONNECTIONS
+            if (chrome.hits(x, y) || (pageReady && page == MUSIC && hit(musicCard,x,y,false)) || (pageReady && page == CONNECTIONS
                     && connectionPage != null && connectionPage.hitsTile(x,y))) return false;
             outside = true;
             outsideTap = pageReady;
@@ -375,14 +365,12 @@ final class ControlPages {
         if (page == CONNECTIONS && (connection == null || !connection.ready())) clearPage(true);
         if (shownDetail() && page == CONNECTIONS) clearPage(true);
         refreshChrome();
-        if (transform != null) transform.apply(1);
     }
 
     private boolean shownDetail() {
         if (!(panel.getParent() instanceof View host)) return false;
         View detail = ControlCenter.child(host, "vivo_qs_detail_container");
-        if (detail == null || !detail.isShown()) return secondary && !(page == MUSIC && music.requested);
-        return page != MUSIC || !music.owns(detail);
+        return secondary || detail != null && detail.isShown();
     }
 
     private boolean shownEditor() {
@@ -484,8 +472,7 @@ final class ControlPages {
 
     void select(int next, boolean animate) {
         if (!showing || exiting || shownDetail() || !available(next)) return;
-        if (next == page && pending < 0 && chrome.rail.handoff == null) return;
-        chrome.rail.interruptHandoff();
+        if (next == page && pending < 0) return;
         stopAnimation();
         if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
             changePage(next);
@@ -493,12 +480,6 @@ final class ControlPages {
             return;
         }
         if (next == page) { chrome.sync(); rebound(); return; }
-        if (next == MUSIC || page == MUSIC) {
-            // The system measures its own source bounds when launching the card.
-            setFrame(1f, 1f, 0f);
-            changePage(next);
-            return;
-        }
         pending = next;
         chrome.sync();
         animateTo(.9f, .30f, 0f, 112, () -> {
@@ -511,29 +492,20 @@ final class ControlPages {
 
     private void changePage(int next) {
         if (page == next) return;
-        // OriginOS still owns the detail for the duration of its close animation.
-        // Creating a connections page now makes the next layout discard it.
-        if (page == MUSIC && music.seen && next == CONNECTIONS) {
-            afterMusic = next;
-            clearPage(true);
-            panel.postInvalidateOnAnimation();
-            return;
-        }
         resetEntryPop();
         resetStretch();
         restoreContent();
         if (page != FAVORITES) releasePage(true);
-        if (next == FAVORITES) { applyContentFrame(); chrome.followPanel(); return; }
+        if (next == FAVORITES) { chrome.followPanel(); applyContentFrame(); return; }
         try {
             savedY = scroller.getScrollY();
             XposedHelpers.callMethod(scroller, "stopScrollAndFling");
             scroller.scrollTo(0, 0);
             page = next;
             if (page == MUSIC) {
-                chrome.hideCustom();
-                chrome.sync();
-                music.open();
-                return;
+                musicCard = new MusicCard(mediaContent,connection);
+                chrome.addView(musicCard,0);
+                chrome.placeMusic();
             } else {
                 connectionPage = new CustomControls(panel.getContext(), ControlLayout.connections());
                 connectionPage.styleConnections();
@@ -555,7 +527,6 @@ final class ControlPages {
             chrome.sync();
             applyContentFrame();
             chrome.followPanel();
-            if (transform != null) transform.apply(1);
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError e) {
             clearPage(true);
             XposedBridge.log("iQOO control page fell back to favorites: " + e.getClass().getSimpleName());
@@ -577,8 +548,8 @@ final class ControlPages {
     }
 
     private void applyContentFrame() {
-        float contentAlpha = opacity * scrubAlpha;
-        View target = page == MUSIC ? null : page == CONNECTIONS ? connectionPage : custom != null && custom.isShown() ? custom : scroller;
+        float contentAlpha = opacity;
+        View target = page == MUSIC ? musicCard : page == CONNECTIONS ? connectionPage : custom != null && custom.isShown() ? custom : scroller;
         if (contentTarget != target) restoreContent();
         float renderedScale = scale * entryScale;
         if (renderedScale == 1f && contentAlpha == 1f) restoreContent();
@@ -684,10 +655,9 @@ final class ControlPages {
         resetStretch();
         resetEntryPop();
         chrome.rail.abort();
-        chrome.rail.cancelHandoff();
         stopAnimation();
         restoreContent();
-        scale = opacity = scrubAlpha = 1f; preview = 0f;
+        scale = opacity = 1f; preview = 0f;
         chrome.sync();
     }
 
@@ -705,8 +675,7 @@ final class ControlPages {
 
     private void releasePage(boolean restoreScroll) {
         if(connectionPage!=null){chrome.removeView(connectionPage);connectionPage=null;}
-        if (page == MUSIC) music.leave();
-        if (transform != null) { transform.restore(); transform = null; }
+        if (musicCard != null) { chrome.removeView(musicCard); musicCard = null; }
         if (connection != null) connection.expand(false);
         hidden.forEach((v, visibility) -> {
             if (v.getVisibility() == View.INVISIBLE) v.setVisibility(visibility);
@@ -715,159 +684,6 @@ final class ControlPages {
         if (page != FAVORITES && restoreScroll && scroller != null) scroller.scrollTo(0, savedY);
         page = FAVORITES;
         chrome.sync();
-    }
-
-    // OriginOS hosts the expanded player in its own secondary UI. Keep the
-    // native card and its animation anchor attached to their original parents.
-    private final class NativeMusic {
-        private View detail, card;
-        private Chrome.Rail rail;
-        private ViewGroup decor;
-        private boolean tracking, blank, seen, requested;
-        private final int[] location = new int[2];
-        private final Runnable timeout = () -> {
-            if (page == MUSIC && !seen) clearPage(true);
-        };
-        private final Runnable launch = () -> {
-            if (page != MUSIC || exiting || closing || mediaContent == null) return;
-            if (seen || requested) return;
-            if (chrome.rail.handoff != null && chrome.rail.handoff.target != MUSIC) return;
-            requested = true;
-            panel.postDelayed(timeout, 1450);
-            try {
-                if (!NativeMedia.open(mediaContent)) timeout.run();
-            } catch (RuntimeException | LinkageError ignored) { timeout.run(); }
-        };
-
-        void open() {
-            panel.removeCallbacks(launch);
-            panel.postOnAnimation(launch);
-        }
-
-        boolean owns(View view) {
-            if (view == null || !view.isShown()) return false;
-            try { return Boolean.TRUE.equals(XposedHelpers.callMethod(view, "isMusicDetail")); }
-            catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
-        }
-
-        private boolean active(View current) {
-            // The music service can present a separate window before the placeholder
-            // is attached. Never take input away from another visible QS detail.
-            if (current != null && current.isShown()) return owns(current);
-            return requested && secondary;
-        }
-
-        void check() {
-            if (!(panel.getParent() instanceof View host)) return;
-            View current = ControlCenter.child(host, "vivo_qs_detail_container");
-            if (!active(current)) {
-                detachRail();
-                if (seen && (current == null || !current.isShown())) {
-                    // The music service can consume outside touches in its own
-                    // window. A dismissal from page 2 ends the shade. Navigation
-                    // explicitly calls leave() before asking the service to hide.
-                    if (!closing && !exiting && afterMusic < 0 && !edit.editing()) closeShade();
-                    clearPage(true);
-                }
-                return;
-            }
-            if (detail != current || card == null && current != null && current.isShown()) {
-                detail = current;
-                card = null;
-                if (current != null && current.isShown()) try {
-                    ViewGroup content = (ViewGroup) XposedHelpers.getObjectField(current, "mContent");
-                    card = (View) XposedHelpers.getObjectField(content.getChildAt(0), "mCardContainer");
-                } catch (RuntimeException | LinkageError ignored) { }
-            }
-            seen = true;
-            panel.removeCallbacks(timeout);
-            if (rail != null) {
-                rail.setAlpha(PageMotion.railAlpha(pull, exiting, chrome.rail.getAlpha()));
-                placeRail();
-                return;
-            }
-            if (!(host.getRootView() instanceof ViewGroup root)) return;
-            decor = root;
-            rail = chrome.new Rail(panel.getContext());
-            int w = chrome.railSize, h = w + chrome.railStep * 2;
-            measureExact(rail, w, h);
-            decor.getOverlay().add(rail);
-            placeRail();
-            rail.updateHighlight(MUSIC);
-            // Preserve the original touch target while a drag opens the player.
-            if (chrome.rail.scrubbing) chrome.rail.setAlpha(0f);
-            else chrome.rail.setVisibility(View.INVISIBLE);
-        }
-
-        private void placeRail() {
-            // Use the resting layout and service offset, excluding the native
-            // panel's hide animation as it moves out from under the player.
-            int left = chrome.rail.getLeft(), top = chrome.rail.getTop() + Math.round(chrome.serviceGap);
-            for (View v = chrome; v != decor && v.getParent() instanceof View parent; ) {
-                left += v.getLeft() - parent.getScrollX();
-                top += v.getTop() - parent.getScrollY();
-                v = parent;
-            }
-            position(rail, left, top, rail.getMeasuredWidth(),rail.getMeasuredHeight());
-        }
-
-        private void forward(Chrome.Rail receiver, MotionEvent e) {
-            rail.getLocationOnScreen(location);
-            MotionEvent copy = MotionEvent.obtain(e);
-            copy.setLocation(e.getRawX() - location[0], e.getRawY() - location[1]);
-            try { receiver.dispatchTouchEvent(copy); } finally { copy.recycle(); }
-        }
-
-        boolean touch(MotionEvent e) {
-            if (page != MUSIC || rail == null || !active(detail)) return false;
-            int action = e.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                rail.getLocationOnScreen(location);
-                downX = e.getRawX(); downY = e.getRawY();
-                tracking = downX >= location[0] && downY >= location[1] && downY < location[1] + rail.getHeight();
-                // The system hides the placeholder once the actual media service
-                // appears. Its laid-out bounds are still valid for outside taps.
-                blank = !tracking && card != null && card.isAttachedToWindow() && card.getWidth() > 0
-                        && card.getHeight() > 0 && !insideBounds(card, downX, downY, false);
-            }
-            if (tracking) {
-                forward(rail,e);
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) tracking = false;
-                return true;
-            }
-            if (!blank) return false;
-            if (action == MotionEvent.ACTION_UP && Math.hypot(e.getRawX()-downX, e.getRawY()-downY) <= chrome.slop) closeShade();
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) blank = false;
-            return true;
-        }
-
-        private void detachRail() {
-            if (rail == null) return;
-            boolean interrupted = rail.handoff != null || rail.scrubbing;
-            rail.abort(); rail.cancelHandoff();
-            if (interrupted) {
-                scrubAlpha = 1f;
-                stopAnimation();
-                scale = opacity = 1f;
-                preview = 0f;
-                restoreContent();
-            }
-            decor.getOverlay().remove(rail);
-            chrome.rail.setVisibility(View.VISIBLE);
-            rail = null; decor = null; card = null;
-            tracking = blank = false;
-        }
-
-        void leave() {
-            panel.removeCallbacks(launch);
-            panel.removeCallbacks(timeout);
-            detachRail();
-            View previous = detail;
-            detail = null; seen = requested = false;
-            if (!closing && !exiting && owns(previous)) try {
-                XposedHelpers.callMethod(previous, "closeQsDetail", true);
-            } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
-        }
     }
 
     private void closeShade() {
@@ -919,39 +735,6 @@ final class ControlPages {
         return dx * dx + dy * dy <= r * r;
     }
 
-    private final class CardTransform {
-        final View card;
-        final float x, y, sx, sy, px, py;
-        final boolean pivotSet;
-
-        CardTransform(View card) {
-            this.card = card;
-            x = card.getTranslationX(); y = card.getTranslationY();
-            sx = card.getScaleX(); sy = card.getScaleY();
-            px = card.getPivotX(); py = card.getPivotY(); pivotSet = card.isPivotSet();
-        }
-
-        void apply(float p) {
-            float side = Math.min(grid.getWidth() * .88f, grid.getHeight() * .9f);
-            if (side <= 0 || card.getWidth() <= 0 || card.getHeight() <= 0) return;
-            float endScale = side / Math.max(card.getWidth(), card.getHeight());
-            if (endScale < 1f) endScale = 1f;
-            float targetX = (grid.getWidth() - card.getWidth() * endScale) * .5f;
-            float targetY = Math.max(0, (grid.getHeight() - card.getHeight() * endScale) * .42f);
-            card.setPivotX(0f); card.setPivotY(0f);
-            card.setTranslationX(mix(x + px * (1f - sx), targetX - card.getLeft(), p));
-            card.setTranslationY(mix(y + py * (1f - sy), targetY - card.getTop(), p));
-            card.setScaleX(mix(sx, endScale, p)); card.setScaleY(mix(sy, endScale, p));
-        }
-
-        void restore() {
-            card.setTranslationX(x); card.setTranslationY(y);
-            card.setScaleX(sx); card.setScaleY(sy);
-            if (pivotSet) { card.setPivotX(px); card.setPivotY(py); }
-            else card.resetPivot();
-        }
-    }
-
     private static float mix(float a, float b, float t) { return a + (b - a) * t; }
 
     private final class Chrome extends ViewGroup implements ViewTreeObserver.OnPreDrawListener {
@@ -973,8 +756,9 @@ final class ControlPages {
             if (!isAttachedToWindow() || edit.editing() || shownEditor()) return;
             try {
                 ControlCenter.refreshAfterEdit(panel);
-                if (connection != null) connection.root.requestLayout();
-                if (connectionPage != null) connectionPage.invalidate();
+                if (connection != null) { connection.refreshFaces(); connection.root.requestLayout(); }
+                if (connectionPage != null) connectionPage.refreshFaces();
+                if (custom != null) custom.refreshFaces();
             } catch (RuntimeException | LinkageError ignored) { }
         }
 
@@ -1048,7 +832,6 @@ final class ControlPages {
                         secondary(panel, false);
                 } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
             }
-            if (page == MUSIC) music.check();
             // Native detail dismissal may only change visibility, without laying out the grid.
             if ((showing || detailSuspended) && detailSuspended != shownDetail()) {
                 refreshChrome();
@@ -1060,13 +843,7 @@ final class ControlPages {
                 }
                 followPanel();
             }
-            else if (showing && page != MUSIC && !secondary && (closing || pull <= 0f)) restoreHeader();
-            if (afterMusic >= 0 && (closing || exiting || edit.editing())) afterMusic = -1;
-            if (afterMusic >= 0 && showing && panel.isShown() && !shownDetail()) {
-                int destination = afterMusic;
-                afterMusic = -1;
-                select(destination, true);
-            }
+            else if (showing && !secondary && (closing || pull <= 0f)) restoreHeader();
             return true;
         }
 
@@ -1099,7 +876,7 @@ final class ControlPages {
             // Fade the outer controls with the native cards during a shade fling.
             float cardAlpha = page == FAVORITES && !detailSuspended && (exiting || pull < .99f)
                     && fadeSource(mediaContent) && mediaContent.isShown() ? PageMotion.clamp(mediaContent.getAlpha()) : 1f;
-            setOpacity(rail, music.rail != null ? 0f : Math.min(railAlpha, cardAlpha));
+            setOpacity(rail, Math.min(railAlpha, cardAlpha));
 
             // The button views live in the moving panel, while the status row is hosted by
             // its sibling. Drive both in window space from the same native pull height.
@@ -1120,7 +897,7 @@ final class ControlPages {
             setEnabled(power, add.isEnabled());
             boolean hasService = service != null && serviceLabel.getWidth() > 0 && service.visible();
             if (service != null) service.mirror(hasService);
-            if (!exiting && page != MUSIC) setServiceWanted(hasService);
+            if (!exiting) setServiceWanted(hasService);
             float gap = serviceGap;
             if (header != null && status.isAttachedToWindow()) header.follow(progress,
                     gap * PageMotion.ease(progress * 1.65f) + bounce, topAlpha, (1f - PageMotion.clamp(preview)) * getAlpha(),exiting);
@@ -1162,6 +939,8 @@ final class ControlPages {
 
         private float pullLimit() {
             int limit = dp(88);
+            if (musicCard != null) return PageMotion.pullRoom(getHeight() - musicCard.getTop()
+                    - (int)Math.ceil(serviceGap) - dp(8), musicCard.getHeight(), limit);
             if (page != CONNECTIONS || connectionPage == null) return limit;
             int viewport = getHeight() - connectionPage.getTop() - (int)Math.ceil(serviceGap) - dp(8);
             return PageMotion.pullRoom(viewport, connectionPage.contentHeight(), limit);
@@ -1177,6 +956,7 @@ final class ControlPages {
                 shiftedPage = next;
             }
             if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
+            if (musicCard != null) move(musicCard,gap + Math.min(stretch,pullLimit()));
             if (page == CONNECTIONS && connectionPage != null) {
                 move(connectionPage, gap);
                 connectionPage.pullRows(Math.min(stretch, pullLimit()));
@@ -1262,8 +1042,8 @@ final class ControlPages {
         }
 
         void sync() {
-            int current = rail.handoff != null ? rail.handoff.target : pending >= 0 ? pending : page;
-            if (rail.handoff == null) rail.updateHighlight(current);
+            int current = pending >= 0 ? pending : page;
+            rail.updateHighlight(current);
             for (int i = 0; i < rail.buttons.length; i++) {
                 rail.buttons[i].setSelected(current == i);
                 rail.buttons[i].setEnabled(available(i));
@@ -1282,6 +1062,15 @@ final class ControlPages {
             measureExact(add, actionSize, actionSize); measureExact(power, actionSize, actionSize);
             measureExact(serviceLabel, Math.min(dp(104), getMeasuredWidth() / 2), actionSize);
             measureExact(rail, railSize, railSize + railStep * 2);
+        }
+
+        void placeMusic() {
+            if (musicCard == null || grid == null) return;
+            int width = Math.min(grid.getWidth(),getWidth()-2*(railSize+dp(4)));
+            int height = Math.min(Math.round(width*1.55f),getHeight()-cardTop()-dp(100));
+            if (width <= 0 || height <= 0) return;
+            measureExact(musicCard,width,height);
+            position(musicCard,(getWidth()-width)/2,cardTop(),width,height);
         }
 
         void placeConnections() {
@@ -1312,6 +1101,7 @@ final class ControlPages {
             int start = Math.max(dp(112), Math.round(getHeight() * .48f) - rail.getMeasuredHeight() / 2);
             position(rail, getWidth() - railSize, start, railSize, rail.getMeasuredHeight());
             placeCustom();
+            placeMusic();
             placeConnections();
             alignHeader();
             if (showing) followPanel();
@@ -1321,7 +1111,7 @@ final class ControlPages {
 
         private final class Rail extends ViewGroup {
             final ControlButton[] buttons;
-            final float[] highlight = {1f, 0f, 0f}, startHighlight = new float[3];
+            final float[] highlight = {1f, 0f, 0f};
             final int lift = dp(6);
             final float[] pop = new float[3], startPop = new float[3];
             final float[] pull = new float[3];
@@ -1329,11 +1119,9 @@ final class ControlPages {
             ValueAnimator popAnimation;
             int raised = -1;
             float lastMotionY;
-            float y, x, marker;
+            float y, x;
             boolean tracking, scrubbing;
             int hovered = -1;
-            PageMotion.Handoff handoff;
-            ValueAnimator pageFade;
             final Runnable longPress = () -> { if (tracking) scrub(y); };
 
             Rail(Context context) {
@@ -1446,109 +1234,28 @@ final class ControlPages {
                 }
                 trackPop(target, y);
                 hovered = target;
-                // Closing the player detaches this rail. Keep the pointer until UP
-                // so the last hovered button, not the first crossed one, wins.
-                if (music.rail != null && page == MUSIC) {
-                    music.rail.updateHighlight(target);
-                    return;
-                }
-                if (available(target) && target != (handoff == null ? page : handoff.target)) retarget(target);
-            }
-
-            private void retarget(int target) {
-                // A quick reversal replaces the destination without resetting either
-                // the page opacity or the marker position to a saved endpoint.
-                cancelHandoff();
-                PageMotion.Handoff next = new PageMotion.Handoff(page, target, scrubAlpha, marker);
-                if (!ValueAnimator.areAnimatorsEnabled() || next.duration == 0) {
-                    scrubAlpha = 1f;
+                if (available(target) && target != page) {
+                    // Switch the content on the same MOVE as the selection. The rail
+                    // stays attached and keeps this pointer through all three pages.
                     changePage(target);
-                    applyContentFrame();
-                    sync();
-                    return;
+                    if (page == target && ValueAnimator.areAnimatorsEnabled()) popIncomingPage();
                 }
-                System.arraycopy(highlight, 0, startHighlight, 0, highlight.length);
-                handoff = next;
-                ValueAnimator anim = ValueAnimator.ofFloat(0f, next.duration);
-                anim.setDuration(next.duration);
-                anim.setInterpolator(new LinearInterpolator());
-                pageFade = anim;
-                sync();
-                anim.addUpdateListener(value -> stepHandoff(next, (float) value.getAnimatedValue()));
-                anim.addListener(new android.animation.AnimatorListenerAdapter() {
-                    @Override public void onAnimationEnd(android.animation.Animator animator) {
-                        if (handoff != next) return;
-                        handoff = null;
-                        pageFade = null;
-                        scrubAlpha = 1f;
-                        applyContentFrame();
-                        sync();
-                    }
-                });
-                anim.start();
-            }
-
-            private void stepHandoff(PageMotion.Handoff next, float ms) {
-                if (handoff != next) return;
-                if (page != next.target && ms >= next.swapAt) {
-                    if (!available(next.target)) { retarget(page); return; }
-                    // On a missed display frame, do not briefly show the new page
-                    // with the old page's higher alpha while reusing the live tiles.
-                    scrubAlpha = next.alpha(next.swapAt);
-                    applyContentFrame();
-                    changePage(next.target);
-                    if (handoff != next) return;
-                    if (page == next.target) popIncomingPage();
-                }
-                scrubAlpha = next.alpha(ms);
-                applyContentFrame();
-                marker = next.marker(ms);
-                float progress = next.markerProgress(ms);
-                for (int i = 0; i < buttons.length; i++) {
-                    highlight[i] = mix(startHighlight[i], i == next.target ? 1f : 0f, progress);
-                }
-                renderHighlight();
             }
 
             void updateHighlight(int target) {
-                marker = target;
                 for (int i = 0; i < buttons.length; i++) {
                     highlight[i] = i == target ? 1f : 0f;
                 }
                 renderHighlight();
             }
 
-            void interruptHandoff() {
-                cancelHandoff();
-                opacity *= scrubAlpha;
-                scrubAlpha = 1f;
-            }
-
-            void cancelHandoff() {
-                ValueAnimator anim = pageFade;
-                pageFade = null;
-                handoff = null;
-                if (anim != null && anim.isRunning()) anim.cancel();
-            }
-
             private void finish(boolean up, float y) {
                 if (!tracking) return;
                 if (up && scrubbing) scrub(y);
                 boolean wasScrubbing = scrubbing;
-                int destination = hovered;
                 stopTracking();
                 if (wasScrubbing) {
-                    if (music.rail != null && page == MUSIC) {
-                        if (this == chrome.rail) setVisibility(INVISIBLE);
-                        animatePop(-1);
-                        music.rail.updateHighlight(MUSIC);
-                        stopAnimation();
-                        if (up && destination >= 0 && destination != MUSIC && available(destination)) select(destination,true);
-                        else rebound();
-                        return;
-                    }
                     animatePop(-1);
-                    if (!up && handoff != null && handoff.target != page) retarget(page);
                     stopAnimation();
                     rebound();
                 } else if (up) {

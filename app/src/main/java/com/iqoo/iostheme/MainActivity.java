@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v41     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v42     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         Button editLayout = new Button(this);
         editLayout.setText("自定义控制中心布局");

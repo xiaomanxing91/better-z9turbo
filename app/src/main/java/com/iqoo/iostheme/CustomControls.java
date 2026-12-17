@@ -105,6 +105,9 @@ final class CustomControls extends FrameLayout {
         super.onMeasure(MeasureSpec.makeMeasureSpec(unit*4,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(contentHeight+pullRoom,MeasureSpec.EXACTLY));
     }
     void refreshTiles() { updateStates.run(); }
+    void refreshFaces() {
+        for (int i=0; i<getChildCount(); i++) getChildAt(i).invalidate();
+    }
     private static void collect(ViewGroup grid,java.util.Map<String,View> out){
         Object raw=XposedHelpers.callMethod(grid,"getTileRecords");
         if(raw instanceof Iterable<?> records)for(Object r:records){Object t=XposedHelpers.getObjectField(r,"tile");Object view=XposedHelpers.getObjectField(r,"tileView");
@@ -143,7 +146,7 @@ final class CustomControls extends FrameLayout {
         private void attachMaterial(ControlCenter.ConnectionCard card) {
             connections = card;
             surface = new PanelSurface();
-            surface.bind(card, this);
+            surface.bind(card, this, connectionStyle && !slot.square());
             if (connectionStyle || slot.connection() || source == null) surface.attachEffect(this);
         }
         @Override protected void onAttachedToWindow() {

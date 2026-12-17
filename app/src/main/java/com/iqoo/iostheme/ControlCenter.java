@@ -375,6 +375,16 @@ final class ControlCenter {
             return true;
         }
 
+        void refreshFaces() {
+            if (!arranged) return;
+            for (int i=0; i<6; i++) {
+                register(i);
+                ImageView base = background(source(i));
+                if (base != null) base.invalidate();
+            }
+            if (more != null) more.invalidate();
+        }
+
         void drawOff(Canvas c, float x, float y, float side) {
             ConnectionFace.background(c, off, x, y, side, ControlSymbol.MORE, false);
         }

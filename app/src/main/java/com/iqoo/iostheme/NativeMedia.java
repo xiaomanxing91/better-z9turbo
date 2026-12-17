@@ -22,7 +22,7 @@ final class NativeMedia extends View {
         return (button != null && button.hasOnClickListeners() ? button : source).performClick();
     }
 
-    private static View find(View v, String name) {
+    static View find(View v, String name) {
         if (v.getId() > 0) try {
             if (name.equals(v.getResources().getResourceEntryName(v.getId()))) return v;
         } catch (android.content.res.Resources.NotFoundException ignored) { }
