@@ -136,8 +136,6 @@ final class CustomControls extends FrameLayout {
         }
 
         private PanelSurface surface;
-        private Bitmap switchFace;
-        private int faceColor;
         private ControlCenter.ConnectionCard connections;
         private void attachMaterial(ControlCenter.ConnectionCard card) {
             connections = card;
@@ -216,7 +214,7 @@ final class CustomControls extends FrameLayout {
             if(slot.connection()) { drawConnectionGroup(c,w,h); return; }
             boolean on=state==2;
             if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xff17171a:0xfff7f7fa;
-            p.setStyle(Paint.Style.FILL);p.setColor(on && slot.id().equals("lower_power_mode") ? Color.WHITE : ink==0xff17171a ? 0xfff5f5f7 : 0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(ink==0xff17171a ? 0xfff5f5f7 : 0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
             ControlSymbol glyph=switch(slot.id()){case "music"->ControlSymbol.MUSIC;case "brightness"->ControlSymbol.SUN;case "volume"->ControlSymbol.SPEAKER;default->ControlSymbol.forSpec(slot.id());};if(glyph!=null)glyph.paint(c,p,path,slot.w()==1?w/2:u/2,h/2,u*.46f,on?switch(slot.id()){case "wifi","bluetooth"->0xff3696ea;case "cellular"->0xff46b85e;case "offline"->0xffff8b37;default->ink;}:ink,on);
             if(glyph==null) {
                 View icon=source==null?null:source.findViewById(android.R.id.icon);
@@ -244,43 +242,16 @@ final class CustomControls extends FrameLayout {
                 float y=h*(i<3 ? (i==2?.73f:.27f) : (i<5?.63f:.83f));
                 float side=unit*(i<3?.36f:.164f);
                 boolean on=(state & (1 << i))!=0;
-                if (!on && connections!=null) connections.drawOff(c,x,y,side);
-                else {
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(!on ? 0x40ededed : switch(i) {
-                        case 0 -> 0xffff9336;
-                        case 3,5 -> 0xff35b966;
-                        default -> 0xff2984f7;
-                    });
-                    c.drawCircle(x,y,side/2,p);
-                }
-                GROUP[i].paint(c,p,path,x,y,side*.55f,Color.WHITE,on);
+                ConnectionFace.draw(c,p,path,x,y,side,GROUP[i],on,i<3?.46f:.55f);
             }
-        }
-        // Bake the glyph and disc as one untinted foreground. The native effect stays behind it.
-        private void drawSwitch(Canvas c,float x,float y,int size,boolean on) {
-            if (size < 1) return;
-            int fill = on ? Color.WHITE : connections != null ? connections.offColor() : 0x40ededed;
-            if (switchFace == null || switchFace.getWidth() != size || faceColor != fill) {
-                faceColor = fill;
-                switchFace = Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
-                switchFace.setDensity(Bitmap.DENSITY_NONE);
-                Canvas face = new Canvas(switchFace);
-                Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-                ink.setColor(fill);
-                float r = size * .5f;
-                face.drawCircle(r,r,r,ink);
-                ControlSymbol glyph = ControlSymbol.forSpec(slot.id());
-                if (glyph != null) glyph.paint(face,ink,path,r,r,size*.586f,on ? Color.BLACK : Color.WHITE,on);
-            }
-            c.drawBitmap(switchFace, Math.round(x-size*.5f), Math.round(y-size*.5f), null);
         }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
             boolean square=slot.square();float u=square?h*.5f:h;
             float radius=square?u*.34f:h*.5f;
             drawCardBase(c,w,h,radius);
             float cx=u*.53f,cy=square?u*.49f:h*.5f;
-            drawSwitch(c,cx,cy,Math.round(u*.58f),on);
+            ControlSymbol glyph = ControlSymbol.forSpec(slot.id());
+            if (glyph != null) ConnectionFace.draw(c,p,path,cx,cy,u*.58f,glyph,on,.55f);
             float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
             p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
             c.drawText(name(),x,y,p);

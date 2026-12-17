@@ -41,7 +41,46 @@ public final class PageMotionCheck {
         return samples;
     }
 
+    private static void checkHeaderTrack() {
+        for (int hz : new int[]{30,60,90,120,144}) {
+            var track = new PageMotion.HeaderTrack();
+            int moving = 0, percent = -1, states = -1;
+            for (int frame=0; frame<=hz; frame++) {
+                long ms = Math.round(frame * 1000f / hz);
+                boolean another = track.frame(ms,1,true,false);
+                float t = track.position();
+                if (frame == 0) near(t,0,"first drawable frame skipped");
+                if (ms >= 450) check(!another && t==1,"header did not settle");
+                if (PageMotion.shadeHeaderAlpha(t,0)>.25f && PageMotion.arrive(t,.1f)<.95f) moving++;
+                if (percent<0 && PageMotion.pop(t,.24f)>.2f) percent=frame;
+                if (states<0 && PageMotion.pop(t,.34f)>.2f) states=frame;
+            }
+            check(moving>=3 && percent>0 && states>percent,"instant native expansion skipped visible motion at "+hz);
+            System.out.println(hz+"Hz: "+moving+" visible motion frames, percent/status at "+percent+"/"+states);
+        }
+        var track = new PageMotion.HeaderTrack();
+        track.frame(0, 1,true,false);
+        track.frame(600,1,true,false);
+        check(track.position() < .15f,"stall consumed entire animation");
+        track.frame(630,.6f,true,false);
+        float reversed=track.position();
+        track.frame(670,.6f,true,false);
+        near(track.position(),reversed,"held reversal reopened");
+        track.frame(700,.8f,true,false);
+        check(track.position()>reversed,"reopening stuck");
+        track.frame(730,0,true,true);
+        near(track.position(),0,"exit residue");
+        track.frame(810,1,false,false);
+        near(track.position(),1,"disabled animations");
+        track.reset();
+        for(int i=0;i<=100;i++) {
+            track.frame(10L*i,i*.01f,true,false);
+            near(track.position(),i*.01f,"slow pull lost sync");
+        }
+    }
+
     public static void main(String[] args) {
+        checkHeaderTrack();
         for (float limit : new float[]{88, 176, 264, 352}) {
             float held = PageMotion.stretch(limit, 0, limit);
             check(held > .4f * limit && held < .5f * limit, "drag lost or undamped");

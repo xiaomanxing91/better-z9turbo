@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v36     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v37     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         Button editLayout = new Button(this);
         editLayout.setText("自定义控制中心布局");
@@ -108,25 +108,27 @@ public class MainActivity extends Activity {
                 c.scale(scale, scale);
                 paint.setColor(0xff242427);
                 c.drawRoundRect(0, 0, 462, 462, 108, 108, paint);
-                circle(c, card.left(), card.upper(), card.large(), ControlSymbol.AIRPLANE, 0);
-                circle(c, card.right(), card.upper(), card.large(), ControlSymbol.SHARE, 0);
-                circle(c, card.left(), card.lower(), card.large(), ControlSymbol.WIFI, 0xff2984f7);
-                circle(c, card.right(), card.lower(), card.small(), ControlSymbol.CELLULAR, 0xff35b966);
-                circle(c, card.farSmall(), card.lower(), card.small(), ControlSymbol.BLUETOOTH, 0xff2984f7);
-                circle(c, card.right(), card.lowerSmall(), card.small(), ControlSymbol.HOTSPOT, 0);
-                circle(c, card.farSmall(), card.lowerSmall(), card.small(), ControlSymbol.MORE, 0);
-                for (int i = 0; i < shortcuts.length; i++)
-                    circle(c, 528 + i % 3 * 165, 5 + i / 3 * 156, 140, shortcuts[i], 0);
+                circle(c, card.left(), card.upper(), card.large(), ControlSymbol.AIRPLANE, false);
+                circle(c, card.right(), card.upper(), card.large(), ControlSymbol.SHARE, false);
+                circle(c, card.left(), card.lower(), card.large(), ControlSymbol.WIFI, true);
+                circle(c, card.right(), card.lower(), card.small(), ControlSymbol.CELLULAR, true);
+                circle(c, card.farSmall(), card.lower(), card.small(), ControlSymbol.BLUETOOTH, false);
+                circle(c, card.right(), card.lowerSmall(), card.small(), ControlSymbol.HOTSPOT, false);
+                circle(c, card.farSmall(), card.lowerSmall(), card.small(), ControlSymbol.MORE, false);
+                for (int i = 0; i < shortcuts.length; i++) {
+                    boolean on = i >= 6;
+                    float x = 598 + i % 3 * 165, y = 75 + i / 3 * 156;
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(on ? 0xfff5f5f7 : 0xff46464a);
+                    c.drawCircle(x, y, 70, paint);
+                    shortcuts[i].paint(c, paint, path, x, y, 74, on ? 0xff17171a : 0xffffffff, on);
+                }
                 c.restoreToCount(save);
             }
 
-            void circle(Canvas c, int x, int y, int side, ControlSymbol glyph, int fill) {
+            void circle(Canvas c, int x, int y, int side, ControlSymbol glyph, boolean on) {
                 float r = side / 2f;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(fill == 0 ? 0xff46464a : fill);
-                c.drawCircle(x + r, y + r, r, paint);
-                glyph.paint(c, paint, path, x + r, y + r, side * (side > 150 ? .44f : .53f),
-                        0xffffffff, fill != 0);
+                ConnectionFace.draw(c,paint,path,x+r,y+r,side,glyph,on,side>150?.44f:.55f);
             }
         };
         preview.setContentDescription("连接卡和八个快捷键的静态示例");

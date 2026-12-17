@@ -61,6 +61,7 @@ final class ControlPages {
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
     private boolean exiting, musicEntry;
     private final PanelEdit edit = new PanelEdit();
+    private final PageMotion.HeaderTrack entrance = new PageMotion.HeaderTrack();
     private boolean detailSuspended;
     private View shadeWindow;
     private ControlHeader closingHeader;
@@ -130,6 +131,7 @@ final class ControlPages {
         p.closing = !open;
         if (!open) {
             p.pull = 0f;
+            p.entrance.reset();
             p.clearPage(false);
         }
         else {
@@ -918,6 +920,7 @@ final class ControlPages {
         @Override protected void onDetachedFromWindow() {
             ViewTreeObserver observer = getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+            entrance.reset();
             restoreHeader();
             nativeContent = null;
             super.onDetachedFromWindow();
@@ -929,7 +932,14 @@ final class ControlPages {
             // Native detail dismissal may only change visibility, without laying out the grid.
             if ((showing || detailSuspended) && detailSuspended != shownDetail()) {
                 refreshChrome();
-            } else if (showing && panel.isShown() && ControlCenter.portrait(panel) && !edit.editing()) followPanel();
+            } else if (showing && panel.isShown() && ControlCenter.portrait(panel) && !edit.editing()) {
+                if (getWidth() > 0 && getHeight() > 0 && getWindowVisibility() == VISIBLE
+                        && entrance.frame(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                                pull, ValueAnimator.areAnimatorsEnabled(), exiting)) {
+                    postInvalidateOnAnimation();
+                }
+                followPanel();
+            }
             else if (showing) restoreHeader();
             return true;
         }
@@ -965,8 +975,9 @@ final class ControlPages {
 
             // The button views live in the moving panel, while the status row is hosted by
             // its sibling. Drive both in window space from the same native pull height.
-            float shift = PageMotion.headerOffset(pull, Math.max(dp(56), cardTop() * .91f));
-            float topAlpha = PageMotion.shadeHeaderAlpha(pull, preview);
+            float progress = entrance.position();
+            float shift = PageMotion.headerOffset(progress, Math.max(dp(56), cardTop() * .91f));
+            float topAlpha = PageMotion.shadeHeaderAlpha(progress, preview);
             if (exiting && pull == 1f) topAlpha *= alpha;
             float nativeShift = statusBaseShift(panel.getParent());
             shiftPage(dp(24) * PageMotion.serviceSpace(pull, presence));
@@ -981,10 +992,11 @@ final class ControlPages {
             if (service != null) service.mirror(hasService);
             if (!exiting) setServiceWanted(hasService);
             float gap = serviceGap;
-            if (header != null && status.isAttachedToWindow()) header.follow(pull, gap + bounce, topAlpha);
+            if (header != null && status.isAttachedToWindow()) header.follow(progress,
+                    gap * PageMotion.ease(progress * 1.65f) + bounce, topAlpha);
             if (custom != null) move(custom, gap);
             move(rail, gap);
-            float reveal = PageMotion.serviceReveal(pull, presence);
+            float reveal = PageMotion.serviceReveal(progress, presence);
             float labelAlpha = topAlpha * reveal;
             move(serviceLabel, buttonShift + bounce * .27f - dp(8) * (1f - reveal));
             float size = .95f + .05f * reveal;

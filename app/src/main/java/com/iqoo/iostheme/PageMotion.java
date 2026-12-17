@@ -14,6 +14,34 @@ final class PageMotion {
 
     static float headerPull(float stretch) { return stretch * .19f; }
 
+    // Advance only on drawable frames. OriginOS can report an entire expansion
+    // between two traversals, and several height callbacks in one traversal.
+    static final class HeaderTrack {
+        private long last = -1;
+        private float previous, position;
+        private boolean reversing;
+
+        void reset() { last = -1; previous = position = 0; reversing = false; }
+        float position() { return position; }
+
+        boolean frame(long now, float target, boolean animate, boolean exiting) {
+            target = clamp(target);
+            if (target == 0f) { reset(); last = now; return false; }
+            long dt = last < 0 ? 0 : Math.max(0, Math.min(40, now - last));
+            last = now;
+            if (target != previous) reversing = target < previous;
+            if (!animate) position = target;
+            else if (reversing || exiting) {
+                // Don't continue entering while the finger is already reversing.
+                position = Math.min(position, position * target / Math.max(target, previous));
+            } else if (target > position) {
+                position = Math.min(target, position + dt / 410f);
+            }
+            previous = target;
+            return !exiting && !reversing && position < target;
+        }
+    }
+
     // Scrubbable damped response. Keep the last few frames tangent to rest.
     static float arrive(float pull, float start) {
         float t = clamp((pull - start) / (1f - start));
@@ -53,7 +81,7 @@ final class PageMotion {
     }
 
     static float shadeHeaderAlpha(float pull, float held) {
-        return ease((pull - .12f) / .78f) * (1f - clamp(held));
+        return ease((pull - .10f) / .21f) * (1f - clamp(held));
     }
 
     static float headerOffset(float pull, float travel) { return -travel * (1f - clamp(pull)); }

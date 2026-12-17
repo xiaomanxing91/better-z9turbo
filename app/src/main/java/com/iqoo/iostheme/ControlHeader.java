@@ -111,6 +111,7 @@ final class ControlHeader {
     }
 
     private void install() {
+        root.setClipChildren(false);
         first.setClipChildren(false);
         second.setClipChildren(false);
         if (firstNet instanceof ViewGroup group) group.setClipChildren(false);

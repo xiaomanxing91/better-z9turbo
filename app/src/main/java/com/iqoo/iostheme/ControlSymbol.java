@@ -222,13 +222,21 @@ enum ControlSymbol {
                     c.drawCircle(10,10,7.5f,stroke(p,2.6f));c.drawLine(15.5f,15.5f,22,22,p);
                 }
                 case WIFI -> {
-                    stroke(p, 3.2f);
-                    c.drawArc(-1.6f, 4.6f, 25.6f, 31.8f, 226, 88, false, p);
-                    c.drawArc(3.9f, 10.1f, 20.1f, 26.3f, 228, 84, false, p);
+                    // Mirror both bands around x=12. The heavier top band needs
+                    // slightly more room above it for optical centring.
+                    stroke(p, 3f);
+                    path.moveTo(2.7f,9.6f);
+                    path.cubicTo(7.8f,4.6f,16.2f,4.6f,21.3f,9.6f);
+                    path.moveTo(6.6f,13.6f);
+                    path.cubicTo(9.6f,10.7f,14.4f,10.7f,17.4f,13.6f);
+                    c.drawPath(path,p);
+                    path.rewind();
                     p.setStyle(Paint.Style.FILL);
-                    path.moveTo(8.85f, 17.15f);
-                    path.quadTo(12, 14, 15.15f, 17.15f);
-                    path.lineTo(12.6f, 20.05f); path.quadTo(12, 20.8f, 11.4f, 20.05f); path.close();
+                    path.moveTo(8.9f,17.6f);
+                    path.quadTo(12,14.7f,15.1f,17.6f);
+                    path.quadTo(15.4f,17.9f,15.1f,18.3f);
+                    path.lineTo(12.6f,21f); path.quadTo(12,21.6f,11.4f,21f);
+                    path.lineTo(8.9f,18.3f); path.quadTo(8.6f,17.9f,8.9f,17.6f); path.close();
                 }
                 case POWER -> {
                     stroke(p, 3.05f);

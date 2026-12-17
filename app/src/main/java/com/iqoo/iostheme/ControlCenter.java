@@ -353,7 +353,6 @@ final class ControlCenter {
         private ImageView wifiBase;
         private final android.graphics.Matrix wifiMap = new android.graphics.Matrix();
         private final float[] wifiCenter = new float[2];
-        private int offConfig;
 
         private static ImageView background(View tile) {
             if (tile == null) return null;
@@ -391,22 +390,8 @@ final class ControlCenter {
             return true;
         }
 
-        // Replaying a live effect view here also replays its filters and transforms.
-        int offColor() {
-            int config = root.getResources().getConfiguration().uiMode;
-            if (offConfig != config || off.getColor() == Color.BLACK) {
-                offConfig = config;
-                off.setColor(0x40ededed);
-                try {
-                    int id = root.getResources().getIdentifier("vivo_qs_tile_inactive_group_inactive_color", "color", PLUGIN);
-                    if (id != 0) off.setColor(root.getContext().getColor(id));
-                } catch (RuntimeException ignored) { }
-            }
-            return off.getColor();
-        }
-
         void drawOff(Canvas c, float x, float y, float side) {
-            offColor();
+            off.setColor(ConnectionFace.OFF);
             c.drawCircle(x,y,side/2,off);
         }
 
@@ -716,18 +701,6 @@ final class ControlCenter {
             return rect != null && rect.left == view.getLeft() && rect.top == view.getTop()
                     && rect.right == view.getRight() && rect.bottom == view.getBottom();
         }
-    }
-
-    static boolean activeSaver(View tile) {
-        try {
-            Object state = XposedHelpers.getObjectField(tile, "mQSTileState");
-            if (state == null || XposedHelpers.getIntField(state, "state") != 2
-                    || XposedHelpers.getBooleanField(state, "disabledByPolicy")) return false;
-            View icon = tile.findViewById(android.R.id.icon);
-            if (icon != null && icon.getParent() instanceof View owner && ICON_VIEW.equals(owner.getClass().getName()))
-                return "lower_power_mode".equals(XposedHelpers.getObjectField(owner, "mIconSpec"));
-            return "lower_power_mode".equals(XposedHelpers.getObjectField(state, "spec"));
-        } catch (RuntimeException | LinkageError ignored) { return false; }
     }
 
     static boolean isRingTile(View tile) {
