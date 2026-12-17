@@ -20,6 +20,9 @@ final class ControlHeader {
     private final CarrierBadge line1, line2;
     private HeaderRows rows;
     private final NativeProperty slide, opacity, fade, placeholder;
+    private final NativeProperty netX, net2X, batteryX, batteryY, statesAlpha, statesX, statesY, statesScaleX, statesScaleY;
+    private float percent = 1f;
+    float percent() { return percent; }
     private final Row primary, secondary;
     private View batteryIcon;
     private int originalMeterWidth, assignedMeterWidth;
@@ -86,10 +89,25 @@ final class ControlHeader {
         placeholder = new NativeProperty(find(root, "fake_top_status_bar_view"), NativeProperty.TRANSITION_ALPHA);
         primary = new Row(first);
         secondary = new Row(second);
+        netX = new NativeProperty(firstNet, NativeProperty.X);
+        net2X = new NativeProperty(secondNet, NativeProperty.X);
+        View area = meter != null && meter.getParent() instanceof View v && v.getParent() == first ? v : meter;
+        batteryX = new NativeProperty(area, NativeProperty.X);
+        batteryY = new NativeProperty(area, NativeProperty.Y);
+        statesAlpha = new NativeProperty(extraIcons, NativeProperty.TRANSITION_ALPHA);
+        statesX = new NativeProperty(extras, NativeProperty.X);
+        statesY = new NativeProperty(extraIcons, NativeProperty.Y);
+        statesScaleX = new NativeProperty(extraIcons, NativeProperty.SCALE_X);
+        statesScaleY = new NativeProperty(extraIcons, NativeProperty.SCALE_Y);
         sim1 = find(root, "mobile_group_1");
         sim2 = find(root, "mobile_group_2");
-        line1 = CarrierBadge.of(sim1, 1);
-        line2 = CarrierBadge.of(sim2, 2);
+        android.content.SharedPreferences prefs = null;
+        try {
+            var saved = new de.robv.android.xposed.XSharedPreferences("com.iqoo.iostheme", SimLabelEditor.FILE);
+            if (saved.getBoolean(SimLabelEditor.ENABLED, false)) prefs = saved;
+        } catch (RuntimeException | LinkageError ignored) { }
+        line1 = CarrierBadge.of(sim1, 1, prefs);
+        line2 = CarrierBadge.of(sim2, 2, prefs);
     }
 
     private void install() {
@@ -169,18 +187,43 @@ final class ControlHeader {
         });
     }
 
-    void follow(float offset, float alpha) {
+    void follow(float pull, float offset, float alpha) {
         if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
                 || !HOST.equals(host.getClass().getName())) return;
         // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
         // both rows on consecutive drag frames; do not add offsets to those values.
+        float d = root.getResources().getDisplayMetrics().density;
         float y = rowY();
-        slide.apply(offset);
+        float travel = PageMotion.arrive(pull, .10f);
+        float battery = PageMotion.arrive(pull, .035f);
+        float rise = Math.max(0, y + first.getHeight() * .5f - 19f * d);
+        float arc = PageMotion.signalArc(travel);
+        float signalY = -rise * (1f - travel);
+        slide.apply(offset + signalY);
+        netX.apply(23f*d*arc);
+        net2X.apply(23f*d*arc);
+        // The home meter ends 20dp inside the screen on the stock 360dp panel.
+        float dx = Math.max(0f, (root.getResources().getDisplayMetrics().widthPixels - root.getWidth()) * .5f - 20f*d);
+        batteryX.apply(dx * (1f - battery));
+        batteryY.apply(-rise * (1f - battery) - signalY);
+        setPercent(PageMotion.pop(pull, .24f));
+        float state = PageMotion.pop(pull, .34f);
+        float scale = .68f + .32f * state;
+        statesAlpha.apply(PageMotion.clamp(state));
+        statesScaleX.apply(scale); statesScaleY.apply(scale);
+        statesX.apply(extraIcons == null ? 0 : extraIcons.getWidth() * .5f * (1f - scale));
+        statesY.apply(-6f*d*(1f-state));
         opacity.apply(1f);
         fade.apply(alpha);
         primary.place(y);
         secondary.place(y);
         placeholder.apply(0f);
+    }
+
+    private void setPercent(float value) {
+        if (percent == value) return;
+        percent = value;
+        if (batteryIcon != null) batteryIcon.invalidate();
     }
 
     void suppressClosingFrame() {
@@ -191,6 +234,9 @@ final class ControlHeader {
     void restore() {
         slide.restore(); opacity.restore(); fade.restore(); placeholder.restore();
         primary.restore(); secondary.restore();
+        netX.restore(); net2X.restore(); batteryX.restore(); batteryY.restore();
+        statesAlpha.restore(); statesX.restore(); statesY.restore();
+        statesScaleX.restore(); statesScaleY.restore(); setPercent(1f);
     }
 
     private float rowY() { return rows == null ? Math.round(top() * .81f - first.getHeight() * .5f) : rows.anchor(); }
@@ -219,8 +265,8 @@ final class ControlHeader {
                 && extras.getVisibility() == View.VISIBLE && extraIcons.getVisibility() == View.VISIBLE && extraIcons.getWidth() > 0;
         rows = HeaderRows.place(dual || hasExtras, secondPrimary, dy, first.getHeight(), top());
         int limit = Math.max(0, firstNet.getWidth() - Math.round(44 * density));
-        if (line1 != null) line1.update(portrait, dual, dataSlot, limit);
-        if (line2 != null) line2.update(portrait, dual, dataSlot, limit);
+        if (line1 != null) line1.update(dual, limit);
+        if (line2 != null) line2.update(dual, limit);
         // The first native row owns Wi-Fi and the battery even when SIM 2 carries data.
         firstNet.setTranslationY(rows.firstNet());
         secondNet.setTranslationY(rows.secondNet());
@@ -231,7 +277,8 @@ final class ControlHeader {
         if (extras != null && extraIcons != null) {
             extras.setTranslationY(hasExtras ? first.getHeight() * .93f - dy : 0);
             int edge = rightEdge(batteryIcon != null ? batteryIcon : meter) - rightEdge(extraIcons);
-            extraIcons.setTranslationX(hasExtras ? edge : 0);
+            // The battery drawing has an inset inside its 103px slot, unlike the status icon group.
+            extraIcons.setTranslationX(hasExtras ? edge - PanelBattery.endInset(density) : 0);
         }
         if (!portrait || !(root.getParent() instanceof View host) || !HOST.equals(host.getClass().getName())) return;
         try {
@@ -265,7 +312,7 @@ final class ControlHeader {
     }
 
     static final class NativeProperty {
-        static final int X = 0, Y = 1, ALPHA = 2, TRANSITION_ALPHA = 3;
+        static final int X = 0, Y = 1, ALPHA = 2, TRANSITION_ALPHA = 3, SCALE_X = 4, SCALE_Y = 5;
         private final View view;
         private final int type;
         private final NativeValue value = new NativeValue();
@@ -289,6 +336,8 @@ final class ControlHeader {
                 case X -> view.getTranslationX();
                 case Y -> view.getTranslationY();
                 case ALPHA -> view.getAlpha();
+                case SCALE_X -> view.getScaleX();
+                case SCALE_Y -> view.getScaleY();
                 default -> view.getTransitionAlpha();
             };
         }
@@ -299,6 +348,8 @@ final class ControlHeader {
                 case X -> view.setTranslationX(target);
                 case Y -> view.setTranslationY(target);
                 case ALPHA -> view.setAlpha(target);
+                case SCALE_X -> view.setScaleX(target);
+                case SCALE_Y -> view.setScaleY(target);
                 default -> view.setTransitionAlpha(target);
             }
         }

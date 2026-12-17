@@ -27,24 +27,31 @@ final class PanelSurface {
     // OriginOS can keep the material on either the frame or the image below root_view.
     void attachEffect(FrameLayout target) {
         if (!(sample instanceof ViewGroup host)) return;
-        for (View source : new View[]{host.getChildAt(0), host}) {
+        for (View source : new View[]{host, host.getChildAt(0)}) {
             if (source == null) continue;
             try {
                 Object helper = XposedHelpers.callMethod(source, "getMEffectHelper");
                 if (helper == null) continue;
-                Object light = XposedHelpers.getObjectField(helper, "mMaterialParamsLight");
-                Object dark = XposedHelpers.getObjectField(helper, "mMaterialParamsDark");
-                Object current = XposedHelpers.getObjectField(helper, "mMaterialParams");
+                Object light = parameter(helper, "mMaterialParamsLight");
+                Object dark = parameter(helper, "mMaterialParamsDark");
+                Object current = parameter(helper, "mMaterialParams");
+                if (current == null && (light == null || dark == null)) continue;
                 View layer = (View) XposedHelpers.newInstance(source.getClass(), source.getContext());
                 if (light != null && dark != null) XposedHelpers.callMethod(layer, "setLightAndDarkMaterialParam", light, dark);
                 else if (current != null) XposedHelpers.callMethod(layer, "setMaterialParam", current);
                 else continue;
+                if (!Boolean.TRUE.equals(XposedHelpers.callMethod(layer, "supportBlur"))) continue;
                 layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 target.addView(layer, 0, new FrameLayout.LayoutParams(-1,-1));
                 effect = layer;
                 return;
             } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
         }
+    }
+
+    private static Object parameter(Object helper, String field) {
+        try { return XposedHelpers.getObjectField(helper,field); }
+        catch (RuntimeException | LinkageError ignored) { return null; }
     }
 
     void resize(float next) {
@@ -84,6 +91,7 @@ final class PanelSurface {
 
     void draw(Canvas c, Paint p, float w, float h, float radius) {
         p.setStyle(Paint.Style.FILL);
+        if (nativeBase) return;
         if (cardBase != null) {
             cardBase.setBounds(0, 0, (int) w, (int) h);
             outline.rewind();
@@ -91,7 +99,7 @@ final class PanelSurface {
             int save = c.save();
             try { c.clipPath(outline); cardBase.draw(c); }
             finally { c.restoreToCount(save); }
-        } else if (!nativeBase) {
+        } else {
             p.setColor(cardTint);
             c.drawRoundRect(0,0,w,h,radius,radius,p);
         }

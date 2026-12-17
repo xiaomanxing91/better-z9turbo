@@ -9,38 +9,42 @@ import android.widget.TextView;
 /** Reserve real text layout space for the SIM tag. */
 final class CarrierBadge extends Drawable {
     private final TextView carrier;
-    private final int slot, originalMax, originalGap;
+    private final int originalMax, originalGap;
     private final TextUtils.TruncateAt originalEllipsize;
     private final Drawable[] original;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
-    private String label;
+    private final String label;
+    private boolean showing;
 
-    static CarrierBadge of(View group, int index) {
-        if (group == null || !(MainHook.find(group, "carrier_" + index) instanceof TextView text)) return null;
-        return new CarrierBadge(text, index - 1);
+    static CarrierBadge of(View group, int index, android.content.SharedPreferences prefs) {
+        if (prefs == null || group == null || !(MainHook.find(group, "carrier_" + index) instanceof TextView text)) return null;
+        try {
+            String name = prefs.getString("slot" + (index - 1), "").trim();
+            if (name.isEmpty() || name.length() > SimLabelEditor.MAX) return null;
+            return new CarrierBadge(text, name);
+        } catch (RuntimeException ignored) { return null; }
     }
 
-    private CarrierBadge(TextView text, int slot) {
+    private CarrierBadge(TextView text, String name) {
         carrier = text;
-        this.slot = slot;
+        label = name;
         original = text.getCompoundDrawablesRelative();
         originalGap = text.getCompoundDrawablePadding();
         originalMax = text.getMaxWidth();
         originalEllipsize = text.getEllipsize();
         d = text.getResources().getDisplayMetrics().density;
-        setBounds(0,0,Math.round(25*d),Math.round(13*d));
         p.setTextAlign(Paint.Align.CENTER);
         p.setTextSize(9.5f*d);
         p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         p.setStrokeWidth(Math.max(1f,.8f*d));
+        setBounds(0,0,Math.round(p.measureText(label)+6*d),Math.round(13*d));
     }
 
-    void update(boolean portrait, boolean dual, int dataSlot, int limit) {
-        boolean visible = portrait && dual && limit >= 70*d;
-        String next = !visible ? null : dataSlot == slot ? "数据" : slot == 0 ? "主号" : "副号";
-        if (!java.util.Objects.equals(label,next)) {
-            label = next;
+    void update(boolean dual, int limit) {
+        boolean visible = dual && limit - carrier.getLeft() >= getBounds().width() + 32*d;
+        if (visible != showing) {
+            showing = visible;
             carrier.setCompoundDrawablesRelative(visible ? this : original[0],original[1],original[2],original[3]);
             carrier.setCompoundDrawablePadding(visible ? Math.round(3*d) : originalGap);
             carrier.setEllipsize(visible ? TextUtils.TruncateAt.END : originalEllipsize);
@@ -51,7 +55,7 @@ final class CarrierBadge extends Drawable {
     }
 
     @Override public void draw(Canvas canvas) {
-        if (label == null) return;
+        if (!showing) return;
         Rect b = getBounds();
         float inset = p.getStrokeWidth()/2;
         p.setColor(carrier.getCurrentTextColor());

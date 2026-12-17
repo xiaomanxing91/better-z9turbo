@@ -277,16 +277,21 @@ final class ControlCenter {
         if (edge <= 0 || alpha == 0) return false;
         float cx = image.getWidth() * .5f, cy = image.getHeight() * .5f;
         if (symbol == ControlSymbol.WIFI && conn != null && conn.wifiFrame != null) {
-            float left = 0, top = 0;
-            View current = image;
-            while (current != conn.wifiFrame && current.getParent() instanceof View parent) {
-                left += current.getX() - parent.getScrollX();
-                top += current.getY() - parent.getScrollY();
-                current = parent;
-            }
-            if (current == conn.wifiFrame) {
-                cx = current.getWidth() * .5f - left;
-                cy = current.getHeight() * .5f - top;
+            // The labelled tile and its icon can have independent press transforms.
+            // Map the actual circle centre into the icon's local drawing coordinates.
+            View base = conn.wifiBase != null && conn.wifiBase.getWidth() > 0 ? conn.wifiBase : conn.wifiFrame;
+            if (image.isAttachedToWindow() && base.isAttachedToWindow()) {
+                android.graphics.Matrix map = conn.wifiMap;
+                map.reset();
+                base.transformMatrixToGlobal(map);
+                image.transformMatrixToLocal(map);
+                float[] center = conn.wifiCenter;
+                center[0] = base.getWidth() * .5f;
+                center[1] = base.getHeight() * .5f;
+                map.mapPoints(center);
+                if (center[0] >= 0 && center[0] <= image.getWidth() && center[1] >= 0 && center[1] <= image.getHeight()) {
+                    cx = center[0]; cy = center[1];
+                }
             }
         }
         android.graphics.ColorFilter previous = paint.getColorFilter();
@@ -345,7 +350,9 @@ final class ControlCenter {
         boolean extrasScheduled, arranged, failed;
         int d;
         private final Paint off = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private ImageView planeBase;
+        private ImageView wifiBase;
+        private final android.graphics.Matrix wifiMap = new android.graphics.Matrix();
+        private final float[] wifiCenter = new float[2];
         private int offConfig;
 
         private static ImageView background(View tile) {
@@ -361,7 +368,7 @@ final class ControlCenter {
 
         private void register(View tile) {
             ImageView image = background(tile);
-            if (image == null || image == planeBase || image.getTag(GROUP_BG) instanceof Base) return;
+            if (image == null || image.getTag(GROUP_BG) instanceof Base) return;
             image.setTag(GROUP_BG, new Base(this, tile));
             image.invalidate();
         }
@@ -375,7 +382,7 @@ final class ControlCenter {
         }
 
         static boolean drawBase(ImageView image, Canvas canvas, Object tag) {
-            if (!(tag instanceof Base base) || !base.owner.arranged || image == base.owner.planeBase) return false;
+            if (!(tag instanceof Base base) || !base.owner.arranged) return false;
             int state = state(base.tile);
             if (state != 0 && state != 1) return false;
             int w = image.getWidth(), h = image.getHeight();
@@ -384,30 +391,23 @@ final class ControlCenter {
             return true;
         }
 
-        // Only the image layer is shared. Never copy the plane glyph, touch
-        // target, or enabled tint to a different control.
-        void drawOff(Canvas c, float x, float y, float side) {
-            ImageView src = planeBase;
-            if (src != null && src.getWidth() > 0 && src.getHeight() > 0 && src.getDrawable() != null
-                    && src.getParent() != null && state(plane.getChildAt(0)) == 1) {
-                int save = c.save();
+        // Replaying a live effect view here also replays its filters and transforms.
+        int offColor() {
+            int config = root.getResources().getConfiguration().uiMode;
+            if (offConfig != config || off.getColor() == Color.BLACK) {
+                offConfig = config;
+                off.setColor(0x40ededed);
                 try {
-                    c.translate(x - side/2, y - side/2);
-                    c.scale(side/src.getWidth(), side/src.getHeight());
-                    src.draw(c);
-                } finally { c.restoreToCount(save); }
-            } else {
-                int config = root.getResources().getConfiguration().uiMode;
-                if (offConfig != config || off.getColor() == Color.BLACK) {
-                    offConfig = config;
-                    off.setColor(0x40ededed);
-                    try {
-                        int id = root.getResources().getIdentifier("vivo_qs_tile_inactive_group_inactive_color", "color", PLUGIN);
-                        if (id != 0) off.setColor(root.getContext().getColor(id));
-                    } catch (RuntimeException ignored) { }
-                }
-                c.drawCircle(x,y,side/2,off);
+                    int id = root.getResources().getIdentifier("vivo_qs_tile_inactive_group_inactive_color", "color", PLUGIN);
+                    if (id != 0) off.setColor(root.getContext().getColor(id));
+                } catch (RuntimeException ignored) { }
             }
+            return off.getColor();
+        }
+
+        void drawOff(Canvas c, float x, float y, float side) {
+            offColor();
+            c.drawCircle(x,y,side/2,off);
         }
 
         View source(int i) {
@@ -444,8 +444,8 @@ final class ControlCenter {
                 root.post(this::addNativeButtons);
             }
             if (!arranged) {
-                planeBase = background(source(0));
-                for (int i = 1; i <= 5; i++) register(source(i));
+                wifiBase = background(wifiTile);
+                for (int i = 0; i <= 5; i++) register(source(i));
             }
             int left = positions.left(), right = positions.right(), lower = positions.lower(), upper = positions.upper();
             var open = ConnectionGeometry.expanded(w, root.getHeight());

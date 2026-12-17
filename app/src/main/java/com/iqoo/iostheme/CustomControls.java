@@ -34,6 +34,13 @@ final class CustomControls extends FrameLayout {
     }
     Runnable openConnections;
     private float lastPull;
+    private int pullRoom, contentHeight;
+    int contentHeight() { return contentHeight; }
+    void reservePull(int room) {
+        if (pullRoom == room) return;
+        pullRoom = room;
+        forceLayout();
+    }
     void styleConnections() {
         connectionStyle=true;
         setClipChildren(false);
@@ -90,7 +97,9 @@ final class CustomControls extends FrameLayout {
             p.width=Math.max(0,s.w()*unit-2*gap);p.height=Math.max(0,s.h()*unit-2*gap);
             p.leftMargin=s.x()*unit+gap;p.topMargin=s.y()*unit+gap;
         }
-        super.onMeasure(MeasureSpec.makeMeasureSpec(unit*4,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(unit*rows,MeasureSpec.EXACTLY));
+        contentHeight = unit*rows;
+        // Chrome clips this child to its measured bounds even when our own clipChildren is off.
+        super.onMeasure(MeasureSpec.makeMeasureSpec(unit*4,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(contentHeight+pullRoom,MeasureSpec.EXACTLY));
     }
     void refreshTiles() { updateStates.run(); }
     private static void collect(ViewGroup grid,java.util.Map<String,View> out){
@@ -104,6 +113,7 @@ final class CustomControls extends FrameLayout {
         private String detail = "";
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
         Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card){super(CustomControls.this.getContext());source=v;slot=s;
+            if (connectionStyle && android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
             if((connectionStyle || s.connection()) && card!=null) attachMaterial(card);
             sampleState();
             setContentDescription(name());setFocusable(true);if (s.connection()) {
@@ -126,6 +136,8 @@ final class CustomControls extends FrameLayout {
         }
 
         private PanelSurface surface;
+        private Bitmap switchFace;
+        private int faceColor;
         private ControlCenter.ConnectionCard connections;
         private void attachMaterial(ControlCenter.ConnectionCard card) {
             connections = card;
@@ -245,19 +257,30 @@ final class CustomControls extends FrameLayout {
                 GROUP[i].paint(c,p,path,x,y,side*.55f,Color.WHITE,on);
             }
         }
+        // Bake the glyph and disc as one untinted foreground. The native effect stays behind it.
+        private void drawSwitch(Canvas c,float x,float y,int size,boolean on) {
+            if (size < 1) return;
+            int fill = on ? Color.WHITE : connections != null ? connections.offColor() : 0x40ededed;
+            if (switchFace == null || switchFace.getWidth() != size || faceColor != fill) {
+                faceColor = fill;
+                switchFace = Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+                switchFace.setDensity(Bitmap.DENSITY_NONE);
+                Canvas face = new Canvas(switchFace);
+                Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+                ink.setColor(fill);
+                float r = size * .5f;
+                face.drawCircle(r,r,r,ink);
+                ControlSymbol glyph = ControlSymbol.forSpec(slot.id());
+                if (glyph != null) glyph.paint(face,ink,path,r,r,size*.586f,on ? Color.BLACK : Color.WHITE,on);
+            }
+            c.drawBitmap(switchFace, Math.round(x-size*.5f), Math.round(y-size*.5f), null);
+        }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
             boolean square=slot.square();float u=square?h*.5f:h;
             float radius=square?u*.34f:h*.5f;
             drawCardBase(c,w,h,radius);
             float cx=u*.53f,cy=square?u*.49f:h*.5f;
-            if (!on && connections != null) connections.drawOff(c,cx,cy,u*.58f);
-            else {
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(on ? Color.WHITE : 0x40ededed);
-                c.drawCircle(cx,cy,u*.29f,p);
-            }
-            ControlSymbol glyph=ControlSymbol.forSpec(slot.id());
-            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,on ? Color.BLACK : Color.WHITE,on);
+            drawSwitch(c,cx,cy,Math.round(u*.58f),on);
             float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
             p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
             c.drawText(name(),x,y,p);

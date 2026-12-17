@@ -12,10 +12,34 @@ final class PageMotion {
         return start + (limit - start) * (float) Math.tanh(.5f * distance / limit);
     }
 
+    static float headerPull(float stretch) { return stretch * .19f; }
+
+    // Scrubbable damped response. Keep the last few frames tangent to rest.
+    static float arrive(float pull, float start) {
+        float t = clamp((pull - start) / (1f - start));
+        if (t == 0f || t == 1f) return t;
+        double phase = 4.65 * t;
+        double error = Math.exp(-5.9 * t) * (Math.cos(phase) + 5.9 / 4.65 * Math.sin(phase));
+        return (float)(1 - error * (1 - ease((t - .75f) * 4)));
+    }
+
+    static float signalArc(float travel) {
+        float rest = 1f - travel;
+        return rest * (1f + 2.4f * travel);
+    }
+
+    static float pop(float pull, float start) {
+        return .5f * arrive(pull, start) + .5f * ease((pull - start) / .34f);
+    }
+
+    static int pullRoom(int viewport, int content, int maxPull) {
+        return Math.max(0, Math.min(maxPull, viewport - content));
+    }
+
     // Keep both squares in each row level. The bottom row follows the full pull.
     static float rowPull(float stretch, int row, int rows) {
         if (rows <= 1) return stretch;
-        return stretch * (.22f + .78f * clamp(row / (float) (rows - 1)));
+        return stretch * (.32f + .68f * clamp(row / (float) (rows - 1)));
     }
 
     static float ease(float x) {

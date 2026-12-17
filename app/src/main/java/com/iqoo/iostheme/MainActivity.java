@@ -36,12 +36,16 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v35     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v36     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         Button editLayout = new Button(this);
         editLayout.setText("自定义控制中心布局");
         editLayout.setOnClickListener(v -> LayoutEditor.show(this));
         body.addView(editLayout);
+        Button simLabels = new Button(this);
+        simLabels.setText("双卡标识");
+        simLabels.setOnClickListener(v -> SimLabelEditor.show(this));
+        body.addView(simLabels);
         for (boolean dark : new boolean[]{true, false}) {
             View grid = new View(this) {
                 final BatteryFace battery = new BatteryFace();
@@ -79,7 +83,7 @@ public class MainActivity extends Activity {
         }
         label(body,"电池示例依次为普通充电 25%、快充 96%、未充电 63%、满电、低电量和省电模式。",13,0xffa6a7af);
         label(body,"双卡与电量",18,0xffffffff);
-        label(body,"桌面双卡信号上排为默认数据卡。控制中心副卡在上，主卡与右侧状态图标、电量百分比同排。",14,0xffc0c1c9);
+        label(body,"控制中心第一行显示默认数据卡和电量，第二行显示另一张卡和闹钟等状态。双卡标识默认隐藏，可在上方自定义。",14,0xffc0c1c9);
         label(body,"控制中心 · 布局示意（配色跟随系统）",18,0xffffffff);
         addConnectionPreview(body);
         label(body,"点加号编辑，长按电源键打开系统菜单。点四小圆展开连接卡，点空白收起。点按或上下滑动右侧图标切换常用、音乐和连接页。",14,0xffc0c1c9);

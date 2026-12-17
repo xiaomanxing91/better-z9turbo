@@ -307,6 +307,7 @@ final class ControlPages {
             // Let the real tile or media control receive DOWN, MOVE and UP unchanged.
             if (!musicEntry && (chrome.hits(x, y) || (pageReady
                     && (page == CONNECTIONS && connection != null && hit(connectionPage, x, y, false)
+                    && y < connectionBottom()
                     || page == MUSIC && hit(player, x, y, false))))) return false;
             outside = true;
             outsideTap = pageReady;
@@ -580,6 +581,12 @@ final class ControlPages {
     private void setStretch(float value) {
         stretch = value;
         chrome.shiftPage(chrome.serviceGap);
+    }
+
+    private float connectionBottom() {
+        int[] location = new int[2];
+        connectionPage.getLocationOnScreen(location);
+        return location[1] + connectionPage.contentHeight() + Math.max(0f, stretch);
     }
 
     private void returnStretch() {
@@ -962,7 +969,10 @@ final class ControlPages {
             float topAlpha = PageMotion.shadeHeaderAlpha(pull, preview);
             if (exiting && pull == 1f) topAlpha *= alpha;
             float nativeShift = statusBaseShift(panel.getParent());
-            float buttonShift = shift + nativeShift - panel.getTranslationY();
+            shiftPage(dp(24) * PageMotion.serviceSpace(pull, presence));
+            float bounce = PageMotion.headerPull(page == CONNECTIONS ? Math.min(stretch, pullLimit())
+                    : page == MUSIC ? stretch : 0f);
+            float buttonShift = shift + nativeShift - panel.getTranslationY() + bounce * .45f;
             move(add, buttonShift); move(power, buttonShift);
             setOpacity(add, topAlpha); setOpacity(power, topAlpha);
             setEnabled(add, topAlpha > .9f && pull >= .99f && !exiting);
@@ -970,14 +980,13 @@ final class ControlPages {
             boolean hasService = service != null && serviceLabel.getWidth() > 0 && service.visible();
             if (service != null) service.mirror(hasService);
             if (!exiting) setServiceWanted(hasService);
-            float gap = dp(24) * PageMotion.serviceSpace(pull, presence);
-            if (header != null && status.isAttachedToWindow()) header.follow(shift + gap, topAlpha);
-            shiftPage(gap);
+            float gap = serviceGap;
+            if (header != null && status.isAttachedToWindow()) header.follow(pull, gap + bounce, topAlpha);
             if (custom != null) move(custom, gap);
             move(rail, gap);
             float reveal = PageMotion.serviceReveal(pull, presence);
             float labelAlpha = topAlpha * reveal;
-            move(serviceLabel, buttonShift - dp(8) * (1f - reveal));
+            move(serviceLabel, buttonShift + bounce * .27f - dp(8) * (1f - reveal));
             float size = .95f + .05f * reveal;
             serviceLabel.setScaleX(size);
             serviceLabel.setScaleY(size);
@@ -1012,7 +1021,8 @@ final class ControlPages {
         private float pullLimit() {
             int limit = dp(88);
             if (page != CONNECTIONS || connectionPage == null) return limit;
-            return Math.max(0f, Math.min(limit, getHeight() - connectionPage.getBottom() - serviceGap - dp(8)));
+            int viewport = getHeight() - connectionPage.getTop() - (int)Math.ceil(serviceGap) - dp(8);
+            return PageMotion.pullRoom(viewport, connectionPage.contentHeight(), limit);
         }
 
         private void shiftPage(float gap) {
@@ -1155,10 +1165,13 @@ final class ControlPages {
 
         void placeConnections() {
             if(connectionPage==null || grid==null)return;
+            connectionPage.reservePull(dp(88));
             connectionPage.measure(MeasureSpec.makeMeasureSpec(grid.getWidth(),MeasureSpec.AT_MOST),
                     MeasureSpec.makeMeasureSpec(Math.max(1,getHeight()-cardTop()-dp(45)),MeasureSpec.AT_MOST));
             int w=connectionPage.getMeasuredWidth(),h=connectionPage.getMeasuredHeight();
             position(connectionPage,(getWidth()-w)/2,cardTop(),w,h);
+            connectionPage.setPivotX(w * .5f);
+            connectionPage.setPivotY(connectionPage.contentHeight() * .5f);
         }
         void placePlayer() {
             if (player == null || page != MUSIC) return;
