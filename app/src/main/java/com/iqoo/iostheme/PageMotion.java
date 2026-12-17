@@ -6,6 +6,12 @@ final class PageMotion {
 
     static float clamp(float x) { return Math.min(1f, Math.max(0f, x)); }
 
+    static float stretch(float distance, float start, float limit) {
+        if (limit <= 0f) return 0f;
+        if (distance <= 0f) return Math.max(0f, start + distance * .5f);
+        return start + (limit - start) * (float) Math.tanh(.5f * distance / limit);
+    }
+
     static float ease(float x) {
         x = clamp(x);
         return x * x * (3f - 2f * x);

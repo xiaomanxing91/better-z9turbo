@@ -14,7 +14,12 @@ final class LayoutEditor extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF rect = new RectF();
-    private LayoutEditor(MainActivity a, ControlLayout value) { super(a); layout=value; }
+    private final java.util.Map<String,android.graphics.drawable.Drawable> originals = new java.util.HashMap<>();
+    private LayoutEditor(MainActivity a, ControlLayout value) {
+        super(a); layout=value;
+        for (String id : ControlLayout.names.keySet()) if (ControlSymbol.nativeIcon(id))
+            originals.put(id, NativeTileIcons.load(a, id, false));
+    }
     static void show(MainActivity a) {
         android.content.SharedPreferences prefs;
         try { prefs=a.getSharedPreferences("control_layout",android.content.Context.MODE_WORLD_READABLE); }
@@ -58,7 +63,15 @@ final class LayoutEditor extends View {
                     icon.setBounds(0, 0, edge, edge);
                     row.setCompoundDrawablePadding(edge / 2);
                     row.setCompoundDrawablesRelative(icon, null, null, null);
-                } else row.setCompoundDrawablesRelative(null, null, null, null);
+                } else {
+                    var original = NativeTileIcons.load(activity, id, false);
+                    if (original != null) {
+                        original.setBounds(0,0,edge,edge);
+                        original.setTint(row.getCurrentTextColor());
+                        row.setCompoundDrawablePadding(edge / 2);
+                    }
+                    row.setCompoundDrawablesRelative(original, null, null, null);
+                }
                 return row;
             }
         };
@@ -71,7 +84,18 @@ final class LayoutEditor extends View {
             rect.set(x,y,x+w,y+h);paint.setStyle(Paint.Style.FILL);paint.setColor(0xff45454a);float r=Math.min(w,h)*(s.id().equals("music")?.19f:.5f);c.drawRoundRect(rect,r,r,paint);
             ControlSymbol icon=ControlSymbol.forSpec(s.id());
             if(icon!=null)icon.paint(c,paint,path,x+(s.w()==1?w*.5f:u*.4f),y+h*.5f,u*.43f,Color.WHITE,false);
-            if(icon==null){paint.setColor(Color.WHITE); paint.setTextSize(u*.16f); c.drawText(ControlLayout.names.get(s.id()).substring(0,1),x+w*.44f,y+h*.57f,paint);}
+            if(icon==null){
+                var original=originals.get(s.id());
+                if(original!=null){
+                    float cx=x+(s.w()==1?w*.5f:u*.4f),cy=y+h*.5f,radius=u*.23f;
+                    original.setBounds(Math.round(cx-radius),Math.round(cy-radius),Math.round(cx+radius),Math.round(cy+radius));
+                    original.setTint(Color.WHITE);
+                    original.draw(c);
+                } else {
+                    paint.setColor(Color.WHITE); paint.setTextSize(u*.16f);
+                    c.drawText(ControlLayout.names.get(s.id()).substring(0,1),x+w*.44f,y+h*.57f,paint);
+                }
+            }
             if(s.w()>1){paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);paint.setTextSize(u*.15f);c.drawText(ControlLayout.names.get(s.id()),x+u*.78f,y+h*.5f+u*.055f,paint);}
             if(s.id().equals(selected)){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setColor(0xff75befe);c.drawRoundRect(rect,r,r,paint);paint.setStyle(Paint.Style.FILL);if(!s.slider()&&!s.connection())c.drawCircle(x+w-g,y+h-g,g*.85f,paint);}
         }

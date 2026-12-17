@@ -108,13 +108,22 @@ public final class MainHook implements IXposedHookLoadPackage {
                             } catch (Throwable t) { failed("control center input", t); }
                         }
                     });
+                    hook(loader, ControlPages.WINDOW, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                if (ControlPages.windowTouch((View) p.thisObject, (MotionEvent) p.args[0]))
+                                    p.setResult(true);
+                            } catch (Throwable t) { failed("control page pull", t); }
+                        }
+                    });
                     hook(loader, ControlPages.SCROLLER, "onInterceptTouchEvent", MotionEvent.class,
                             after(touch -> {
                                 if (ControlPages.keepNativeCardTouch((View) touch.thisObject)) touch.setResult(false);
                             }));
                     hook(loader, ControlCenter.TILE, "getCircleColorFromParams",
                             ControlCenter.TILE + "$SuperQSTileViewParams", after(color -> {
-                                if (ControlCenter.isRingTile((View) color.thisObject)) {
+                                if (ControlCenter.activeSaver((View) color.thisObject)) color.setResult(Color.WHITE);
+                                else if (ControlCenter.isRingTile((View) color.thisObject)) {
                                     Object palette = XposedHelpers.getObjectField(color.args[0], "mQSTileBgColorParams");
                                     int normal = XposedHelpers.getIntField(palette, "mBgDisableColor");
                                     color.setResult(Color.luminance(normal) > .35f ? 0x66404048 : normal);
@@ -634,5 +643,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v33] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v34] " + message); }
 }

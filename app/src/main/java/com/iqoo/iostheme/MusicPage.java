@@ -114,6 +114,10 @@ final class MusicPage extends ViewGroup {
         });
     }
 
+    boolean hitsSliders(float x, float y) {
+        return ControlPages.hit(seek, x, y, false) || ControlPages.hit(volume, x, y, false);
+    }
+
     boolean hitsPlayback(float x, float y) {
         for (View v : new View[]{previous, toggle, next, seek})
             if (ControlPages.hit(v, x, y, false)) return true;

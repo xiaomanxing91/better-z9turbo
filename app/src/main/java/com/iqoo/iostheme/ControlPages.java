@@ -59,13 +59,14 @@ final class ControlPages {
     private int pending = -1;
     private int page, savedY;
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
-    private boolean editScreen, exiting, musicEntry;
+    private boolean exiting, musicEntry;
+    private final PanelEdit edit = new PanelEdit();
     private boolean detailSuspended;
     private View shadeWindow;
     private ControlHeader closingHeader;
     private float downX, downY;
-    private float dragX, dragY, stretch, entryScale = 1f;
-    private boolean stretchCandidate, stretching, cancellingStretch;
+    private float dragX, dragY, stretch, dragBase, entryScale = 1f;
+    private boolean stretchCandidate, stretching, cancellingStretch, drainGesture;
     private ValueAnimator stretchReturn, entryPop;
 
     private ControlPages(FrameLayout panel) {
@@ -133,7 +134,6 @@ final class ControlPages {
         }
         else {
             p.exiting = false;
-            p.editScreen = p.shownEditor();
             p.alignHeader();
         }
         p.refreshChrome();
@@ -170,22 +170,37 @@ final class ControlPages {
     static void editing(View panel, boolean editing) {
         ControlPages p = of(panel);
         if (p == null) return;
-        p.editScreen = editing;
+        p.edit.changed(editing);
         if (editing) {
             p.clearPage(true);
             p.refreshChrome();
+            if (p.custom != null) {
+                p.chrome.removeView(p.custom);
+                p.custom = null;
+                p.customChecked = p.retriedCustom = false;
+            }
         } else {
-            // The native customizer hides its view *after* calling setCustomizing(false).
-            panel.post(() -> {
-                if (!panel.isAttachedToWindow() || p.editScreen) return;
-                try { ControlCenter.refreshAfterEdit(p.grid); }
-                catch (Throwable t) { XposedBridge.log("iQOO ControlCenter: refresh after edit failed ("
-                        + t.getClass().getSimpleName() + ")"); }
-                if (p.shownEditor()) return;
-                if (!p.exiting && panel.isShown()) p.closing = false;
-                p.refreshChrome();
-                p.alignHeader();
-            });
+            panel.postInvalidateOnAnimation();
+        }
+    }
+
+    static boolean liveGrid(View grid, boolean gridEditing) {
+        ControlPages p = of(grid);
+        return p == null ? !gridEditing : p.edit.live(gridEditing, p.shownEditor());
+    }
+
+    private void finishEdit() {
+        if (!edit.pending()) return;
+        try {
+            if (!edit.ready(panel.isShown(), shownEditor())) return;
+            if (!ControlCenter.refreshAfterEdit(panel)) return;
+            edit.restored();
+            if (!exiting && pull > 0f) closing = false;
+            refreshChrome();
+            alignHeader();
+        } catch (Throwable t) {
+            edit.restored();
+            XposedBridge.log("iQOO: refresh after edit failed: " + t.getClass().getSimpleName());
         }
     }
 
@@ -204,15 +219,27 @@ final class ControlPages {
         try { panel.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
     }
 
-    private boolean filterTouch(MotionEvent event) {
+    // Observe MOVE before the window can intercept it and cancel the panel.
+    // Only a DOWN delivered to the open page can arm a pull.
+    static boolean windowTouch(View window, MotionEvent event) {
+        Object panel = XposedHelpers.getObjectField(window, "mVivoQSPanel");
+        if (!(panel instanceof View view) || !(view.getTag(BOUND) instanceof ControlPages p)) return false;
+        return p.handlePull(window, event);
+    }
+
+    private boolean handlePull(View window, MotionEvent event) {
         if (cancellingStretch) return false;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            dragX = event.getRawX(); dragY = event.getRawY();
-            stretchCandidate = page != FAVORITES && showing && !exiting && pull >= .99f
-                    && musicOverlay == null && pending < 0 && chrome.rail.handoff == null
-                    && !chrome.hits(dragX, dragY);
-        } else if (stretchCandidate || stretching) {
+            drainGesture = stretchCandidate = false;
+            if (stretching) resetStretch();
+            return false;
+        }
+        if (drainGesture) {
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) drainGesture = false;
+            return true;
+        }
+        if (stretchCandidate || stretching) {
             float dx = event.getRawX() - dragX, dy = event.getRawY() - dragY;
             if (action == MotionEvent.ACTION_MOVE) {
                 if (!stretching && dy > chrome.slop && dy > Math.abs(dx) * 1.25f) {
@@ -221,16 +248,15 @@ final class ControlPages {
                     MotionEvent cancel = MotionEvent.obtain(event);
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     cancellingStretch = true;
-                    try { panel.dispatchTouchEvent(cancel); }
+                    try { window.dispatchTouchEvent(cancel); }
                     finally { cancellingStretch = false; cancel.recycle(); }
-                    if (panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(true);
                     if (stretchReturn != null) stretchReturn.cancel();
+                    dragBase = stretch;
                 } else if (!stretching && (Math.abs(dx) > chrome.slop || dy < -chrome.slop)) {
                     stretchCandidate = false;
                 }
                 if (stretching) {
-                    float limit = chrome.dp(76);
-                    setStretch((float) (limit * Math.tanh(Math.max(0f, dy - chrome.slop) / (2.4f * limit))));
+                    setStretch(PageMotion.stretch(dy - chrome.slop, dragBase, chrome.dp(88)));
                     return true;
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
@@ -238,13 +264,24 @@ final class ControlPages {
                 stretchCandidate = false;
                 if (stretching) {
                     stretching = false;
-                    if (panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(false);
+                    drainGesture = action == MotionEvent.ACTION_POINTER_DOWN;
                     returnStretch();
                     return true;
                 }
             }
         }
+        return false;
+    }
+
+    private boolean filterTouch(MotionEvent event) {
+        if (cancellingStretch) return false;
+        int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            dragX = event.getRawX(); dragY = event.getRawY();
+            stretchCandidate = page != FAVORITES && showing && !exiting && pull >= .99f
+                    && musicOverlay == null && pending < 0 && chrome.rail.handoff == null
+                    && !chrome.hits(dragX, dragY)
+                    && !(page == MUSIC && player != null && player.hitsSliders(dragX, dragY));
             panel.removeCallbacks(openConnection);
             connectionHeld = false;
             outside = false;
@@ -382,7 +419,7 @@ final class ControlPages {
     private int footerVisibility = -1;
 
     private void refreshChrome() {
-        boolean active = chrome.getParent() == panel && eligible && !closing && !editScreen && !shownEditor()
+        boolean active = chrome.getParent() == panel && eligible && !closing && !edit.editing() && !shownEditor()
                 && panel.isAttachedToWindow() && scroller != null && ControlCenter.portrait(panel);
         detailSuspended = active && shownDetail();
         boolean enable = active && !detailSuspended;
@@ -553,7 +590,6 @@ final class ControlPages {
     }
 
     private void resetStretch() {
-        if (stretching && panel.getParent() != null) panel.getParent().requestDisallowInterceptTouchEvent(false);
         stretching = stretchCandidate = false;
         if (stretchReturn != null) { stretchReturn.cancel(); stretchReturn = null; }
         if (stretch != 0f) setStretch(0f);
@@ -875,11 +911,12 @@ final class ControlPages {
         }
 
         @Override public boolean onPreDraw() {
+            finishEdit();
             finishHeaderHandoff();
             // Native detail dismissal may only change visibility, without laying out the grid.
             if ((showing || detailSuspended) && detailSuspended != shownDetail()) {
                 refreshChrome();
-            } else if (showing && panel.isShown() && ControlCenter.portrait(panel) && !editScreen) followPanel();
+            } else if (showing && panel.isShown() && ControlCenter.portrait(panel) && !edit.editing()) followPanel();
             else if (showing) restoreHeader();
             return true;
         }
@@ -931,7 +968,6 @@ final class ControlPages {
             if (header != null && status.isAttachedToWindow()) header.follow(shift + gap, topAlpha);
             shiftPage(gap);
             if (custom != null) move(custom, gap);
-            if (connectionPage != null) move(connectionPage, gap);
             move(rail, gap);
             float reveal = PageMotion.serviceReveal(pull, presence);
             float labelAlpha = topAlpha * reveal;
@@ -969,13 +1005,16 @@ final class ControlPages {
 
         private void shiftPage(float gap) {
             serviceGap = gap;
-            float offset = gap + (page == FAVORITES ? 0f : stretch);
-            View next = offset == 0 ? null : page == MUSIC ? player : page == CONNECTIONS ? connectionPage : scroller;
+            // Alternate pages belong to Chrome. Only the native scroller has a
+            // system translation to preserve. Never feed a drag back as its base.
+            View next = page == FAVORITES && gap != 0f ? scroller : null;
             if (shiftedPage != next) {
                 if (shiftedPage != null) move(shiftedPage, pageY.release(shiftedPage.getTranslationY()));
                 shiftedPage = next;
             }
-            if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), offset));
+            if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
+            View alternate = page == MUSIC ? player : page == CONNECTIONS ? connectionPage : null;
+            if (alternate != null) move(alternate, gap + stretch);
         }
 
         private void updateCustom() {

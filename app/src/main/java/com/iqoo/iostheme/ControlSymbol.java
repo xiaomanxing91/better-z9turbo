@@ -11,8 +11,12 @@ enum ControlSymbol {
     PLAY, PAUSE, PREVIOUS, NEXT, AIRPLAY, SUN, SPEAKER, MUTE, TIMER, ADD, EDIT,
     POWER, HEART, MUSIC, ANTENNA, MORE, MOON, VPN, CAST, PERFORMANCE, NFC,
     SCREENSHOT, LOCK, AUTO_LIGHT, EYE, TEMPERATURE, PC, MIC, CAMERA_PRIVACY,
-    VOICE, SWAP, ECO, BYPASS, LANDSCAPE, SPLIT, RIDE, MOTION, FRAMES, VIDEO,
-    HDR, SMART_LIGHT, SEARCH, CONNECTIONS, MINI, GAME, MONSTER;
+    VOICE, SWAP, ECO, LANDSCAPE, SPLIT, RIDE, MOTION, FRAMES, VIDEO,
+    HDR, SMART_LIGHT, SEARCH, CONNECTIONS, MINI, GAME;
+
+    static boolean nativeIcon(String spec) {
+        return "monster_mode".equals(spec) || "direct_charge".equals(spec);
+    }
 
     static ControlSymbol forSpec(String spec) {
         if (spec == null) return null;
@@ -32,7 +36,6 @@ enum ControlSymbol {
             case "vpn" -> VPN;
             case "wireless", "cast" -> CAST;
             case "performance_mode" -> PERFORMANCE;
-            case "monster_mode" -> MONSTER;
             case "game_mode" -> GAME;
             case "mini_screen" -> MINI;
             case "nfc" -> NFC;
@@ -47,7 +50,6 @@ enum ControlSymbol {
             case "record" -> VOICE;
             case "data_switch" -> SWAP;
             case "sps_mode" -> ECO;
-            case "direct_charge" -> BYPASS;
             case "multi_screen" -> LANDSCAPE;
             case "split_screen", "multi_window" -> SPLIT;
             case "motor_mode" -> RIDE;
@@ -184,12 +186,6 @@ enum ControlSymbol {
                     path.moveTo(2,22);path.quadTo(4,15,15,9);path.quadTo(10,10,4,15);
                     path.cubicTo(3,4,14,6,21,1);path.cubicTo(23,15,16,22,7,19);path.lineTo(4,23);path.close();
                 }
-                case BYPASS -> {
-                    c.drawLine(6,7,6,2,stroke(p,2.2f));c.drawLine(11,7,11,2,p);
-                    c.drawLine(8.5f,14,8.5f,22,p);c.drawRoundRect(2.5f,7,14.5f,15,3,3,fill(p));
-                    path.moveTo(22,5);path.lineTo(16,14);path.lineTo(19,14);path.lineTo(16,21);
-                    path.lineTo(23,11);path.lineTo(20,11);path.close();
-                }
                 case GAME -> {
                     path.moveTo(12,6);path.cubicTo(3,3,2,9,1,17);path.quadTo(1,23,8,16);
                     path.lineTo(16,16);path.quadTo(23,23,23,17);path.cubicTo(22,9,21,3,12,6);
@@ -197,9 +193,6 @@ enum ControlSymbol {
                     path.moveTo(4,10);path.lineTo(6,10);path.lineTo(6,8);path.lineTo(8,8);path.lineTo(8,10);
                     path.lineTo(10,10);path.lineTo(10,12);path.lineTo(8,12);path.lineTo(8,14);path.lineTo(6,14);
                     path.lineTo(6,12);path.lineTo(4,12);path.close();
-                }
-                case MONSTER -> {
-                    stroke(p,3);path.moveTo(3,19);path.lineTo(6,5);path.lineTo(12,15);path.lineTo(18,5);path.lineTo(21,19);
                 }
                 case RIDE -> {
                     stroke(p,1.9f);c.drawCircle(5,16,3.6f,p);c.drawCircle(19,16,3.6f,p);
@@ -362,12 +355,13 @@ enum ControlSymbol {
                     path.close();
                 }
                 case BATTERY -> {
-                    p.setAlpha((color >>> 24) * 3 / 5);
+                    if (active) p.setColor(color & 0xff000000);
+                    else p.setAlpha((color >>> 24) * 3 / 5);
                     c.drawRoundRect(1.45f, 7.15f, 20.55f, 16.85f, 2.48f, 2.48f, stroke(p, 1.85f));
                     p.setStyle(Paint.Style.FILL);
                     c.drawRoundRect(22.15f, 9.65f, 23.5f, 14.35f, .65f, .65f, p);
-                    p.setColor(color);
-                    c.drawRoundRect(3.75f, 9.4f, active ? 18.25f : 7.5f, 14.6f, 1.12f, 1.12f, p);
+                    p.setColor(active ? (color & 0xff000000) | 0xffcc00 : color);
+                    c.drawRoundRect(3.75f, 9.4f, 7.5f, 14.6f, 1.12f, 1.12f, p);
                 }
                 case PLAY -> triangle(path, 5.2f, 22.4f, 1.6f, 22.4f);
                 case PREVIOUS, NEXT -> {

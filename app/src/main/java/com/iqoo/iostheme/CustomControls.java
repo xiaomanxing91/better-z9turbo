@@ -10,6 +10,26 @@ final class CustomControls extends FrameLayout {
     private final ControlLayout layout;
     private int rows, unavailable;
     private boolean connectionStyle;
+    private final Runnable updateStates = new Runnable() {
+        @Override public void run() {
+            removeCallbacks(this);
+            if (!isAttachedToWindow() || !isShown() || getWindowVisibility() != VISIBLE) return;
+            for (int i=0; i<getChildCount(); i++) {
+                if (getChildAt(i) instanceof Tile tile) tile.sampleState();
+            }
+            postDelayed(this, 300);
+        }
+    };
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        removeCallbacks(updateStates);
+        if (visible) post(updateStates);
+    }
+    @Override protected void onDetachedFromWindow() {
+        removeCallbacks(updateStates);
+        super.onDetachedFromWindow();
+    }
     Runnable openConnections;
     void styleConnections() { connectionStyle=true; }
     boolean hasUnavailable() { return unavailable > 0; }
@@ -58,19 +78,21 @@ final class CustomControls extends FrameLayout {
         }
         super.onMeasure(MeasureSpec.makeMeasureSpec(unit*4,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(unit*rows,MeasureSpec.EXACTLY));
     }
-    void refreshTiles() { for(int i=0;i<getChildCount();i++) getChildAt(i).invalidate(); }
+    void refreshTiles() { updateStates.run(); }
     private static void collect(ViewGroup grid,java.util.Map<String,View> out){
         Object raw=XposedHelpers.callMethod(grid,"getTileRecords");
         if(raw instanceof Iterable<?> records)for(Object r:records){Object t=XposedHelpers.getObjectField(r,"tile");Object view=XposedHelpers.getObjectField(r,"tileView");
             if(t!=null&&view instanceof View v){String id=String.valueOf(XposedHelpers.callMethod(t,"getTileSpec"));out.put(switch(id){case "light_seek_bar"->"brightness";case "volume_seek_bar"->"volume";default->id;},v);}}
     }
     private final class Tile extends FrameLayout {
-        private View material;
+        private android.graphics.drawable.Drawable cardBase, originalIcon;
+        private int state = -1;
+        private String detail = "";
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        private boolean usingBlur;
-        private int cardTint = 0x26ebebeb;
+        private int cardTint = 0x40ebebeb;
         Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card){super(CustomControls.this.getContext());source=v;slot=s;
             if((connectionStyle || s.connection()) && card!=null) attachMaterial(card);
+            sampleState();
             setContentDescription(name());setFocusable(true);if (s.connection()) {
                 setOnClickListener(w->{if(openConnections!=null)openConnections.run();});
                 setOnLongClickListener(w->{performClick();return true;});
@@ -80,95 +102,127 @@ final class CustomControls extends FrameLayout {
                 setOnClickListener(w->{try{getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}});
                 return;
             }
-            setEnabled(source!=null);if(source==null)return;setOnClickListener(w->source.performClick());setOnLongClickListener(w->source.performLongClick());}
+            setEnabled(source!=null);
+            if(source==null)return;
+            setOnClickListener(w -> {
+                source.performClick();
+                CustomControls.this.removeCallbacks(updateStates);
+                CustomControls.this.postOnAnimation(updateStates);
+            });
+            setOnLongClickListener(w->source.performLongClick());
+        }
+
+        private View sample;
+        private final Path outline = new Path();
         private void attachMaterial(ControlCenter.ConnectionCard card) {
-            // The card background wraps root_view. Its descendants are individual
-            // switches whose material can change when Wi-Fi or mobile data toggles.
-            View sample = card.root.getParent() instanceof View parent ? parent : card.card;
+            sample = card.root.getParent() instanceof View parent ? parent : card.card;
+            readMaterial();
+        }
+
+        // Keep the panel's real blur. Copy only the native card surface, never
+        // start seven independent blur animations on the same background.
+        private void readMaterial() {
+            if (sample == null) return;
+            var res = sample.getResources();
+            cardBase = null;
             try {
-                var res = sample.getResources();
-                int id = res.getIdentifier("vivo_qs_tile_inactive", "color", "com.vivo.systemuiplugin");
+                int id = res.getIdentifier("vivo_qs_tile_color_disabled", "color", "com.vivo.systemuiplugin");
                 if (id != 0) cardTint = res.getColor(id, sample.getContext().getTheme());
-            } catch (RuntimeException ignored) {}
-            if (!sample.getClass().getName().equals("com.vivo.systemuiplugin.systemui.qs.ui.VivoEffectFrameLayout")) return;
-            try {
-                Object helper=XposedHelpers.callMethod(sample,"getMEffectHelper");
-                Object light=XposedHelpers.getObjectField(helper,"mMaterialParamsLight");
-                Object dark=XposedHelpers.getObjectField(helper,"mMaterialParamsDark");
-                View surface=(View)XposedHelpers.newInstance(sample.getClass(),sample.getContext());
-                if(light!=null&&dark!=null)XposedHelpers.callMethod(surface,"setLightAndDarkMaterialParam",light,dark);
-                else {
-                    Object current=XposedHelpers.getObjectField(helper,"mMaterialParams");
-                    if(current==null)return;
-                    XposedHelpers.callMethod(surface,"setMaterialParam",current);
+                var bg = sample.getBackground();
+                if (sample instanceof ViewGroup host && host.getChildCount() > 0
+                        && host.getChildAt(0) instanceof ImageView layer) {
+                    if (layer.getDrawable() != null) bg = layer.getDrawable();
+                    else if (layer.getBackground() != null) bg = layer.getBackground();
                 }
-                surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-                addView(surface,new FrameLayout.LayoutParams(-1,-1));
-                material=surface;
-            }catch(RuntimeException|LinkageError|XposedHelpers.InvocationTargetError ignored){}
+                if (bg instanceof android.graphics.drawable.ColorDrawable tint) {
+                    if (Color.alpha(tint.getColor()) > 0) cardTint = tint.getColor();
+                } else if (bg != null && bg.getConstantState() != null && bg.getAlpha() != 0) {
+                    cardBase = bg.getConstantState().newDrawable(res, sample.getContext().getTheme()).mutate();
+                    cardBase.setAlpha(bg.getAlpha());
+                    cardBase.setBounds(0, 0, getWidth(), getHeight());
+                }
+            } catch (RuntimeException | LinkageError ignored) { cardBase = null; }
         }
-        @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            if (material != null) post(this::refreshMaterial);
-        }
+
         @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
             super.onConfigurationChanged(config);
-            if (material != null) post(this::refreshMaterial);
+            readMaterial();
+            invalidate();
         }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
             super.onSizeChanged(w,h,oldW,oldH);
-            refreshMaterial();
-        }
-        private void refreshMaterial() {
-            int w=getWidth(), h=getHeight();
-            if(material==null || !material.isAttachedToWindow() || w<=0 || h<=0)return;
-            try {
-                float r=slot.connection()?Math.min(w,h)*.24f:slot.square()?h*.17f:h*.5f;
-                XposedHelpers.callMethod(material,"setCustomRadius",r,r);
-                XposedHelpers.callMethod(material,"refreshBlur",true);
-                usingBlur=Boolean.TRUE.equals(XposedHelpers.callMethod(material,"supportBlur"));
-            }catch(RuntimeException|LinkageError|XposedHelpers.InvocationTargetError ignored){usingBlur=false;}
-            material.setVisibility(usingBlur ? VISIBLE : INVISIBLE);
-            invalidate();
+            if (cardBase != null) cardBase.setBounds(0,0,w,h);
         }
         private void drawCardBase(Canvas c,float w,float h,float radius) {
             p.setStyle(Paint.Style.FILL);
-            if (usingBlur) return;
-            p.setColor(cardTint);
-            c.drawRoundRect(0,0,w,h,radius,radius,p);
+            if (cardBase != null) {
+                outline.rewind();
+                outline.addRoundRect(0,0,w,h,radius,radius,Path.Direction.CW);
+                int save = c.save();
+                try { c.clipPath(outline); cardBase.draw(c); }
+                finally { c.restoreToCount(save); }
+            } else {
+                p.setColor(cardTint);
+                c.drawRoundRect(0,0,w,h,radius,radius,p);
+            }
         }
         String name(){return slot.id().equals("vpn")?"VPN":ControlLayout.names.get(slot.id());}
         @Override public boolean onTouchEvent(MotionEvent e){if(source==null||!slot.slider())return super.onTouchEvent(e);
             MotionEvent mapped=MotionEvent.obtain(e);Matrix m=new Matrix();m.setScale(source.getWidth()/(float)getWidth(),source.getHeight()/(float)getHeight());mapped.transform(m);try{return source.dispatchTouchEvent(mapped);}finally{mapped.recycle();}}
+        private void sampleState() {
+            if (slot.slider()) { invalidate(); return; }
+            int next = 0;
+            String label = source == null ? "不可用" : "";
+            try {
+                if (slot.id().equals("vpn")) {
+                    var cm = getContext().getSystemService(android.net.ConnectivityManager.class);
+                    if (cm != null) {
+                        next = 1;
+                        for (var network : cm.getAllNetworks()) {
+                            var caps = cm.getNetworkCapabilities(network);
+                            if (caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                                next = 2;
+                                break;
+                            }
+                        }
+                        label = next == 2 ? "已连接" : "未连接";
+                    }
+                } else if (source != null) {
+                    Object raw = XposedHelpers.getObjectField(source,"mQSTileState");
+                    if (raw == null && state >= 0) return;
+                    if (raw != null) {
+                        next = XposedHelpers.getIntField(raw,"state");
+                        Object secondary = XposedHelpers.getObjectField(raw,"secondaryLabel");
+                        if (secondary instanceof CharSequence text) label = text.toString();
+                    }
+                }
+            } catch (RuntimeException | LinkageError ignored) { if (state >= 0) return; }
+            if (state == next && label.equals(detail)) return;
+            state = next;
+            detail = label;
+            if (ControlSymbol.nativeIcon(slot.id())) {
+                originalIcon = NativeTileIcons.load(source == null ? getContext() : source.getContext(), slot.id(), state == 2);
+            }
+            invalidate();
+        }
         @Override protected void dispatchDraw(Canvas c){
             super.dispatchDraw(c);
-            if((source!=null||slot.id().equals("vpn"))&&isShown()) postInvalidateDelayed(250);
-            float h=getHeight(),w=getWidth(),u=Math.min(h,w);int state=0;String detail=source==null?"不可用":"";
-            try{Object s=source==null?null:XposedHelpers.getObjectField(source,"mQSTileState");if(s!=null){state=XposedHelpers.getIntField(s,"state");Object secondary=XposedHelpers.getObjectField(s,"secondaryLabel");if(secondary instanceof CharSequence t)detail=t.toString();}}catch(RuntimeException ignored){}
+            float h=getHeight(),w=getWidth(),u=Math.min(h,w);
+            String detail = this.detail;
             if(source!=null&&slot.slider()&&source.getWidth()>0&&source.getHeight()>0){int save=c.save();c.scale(w/source.getWidth(),h/source.getHeight());source.draw(c);c.restoreToCount(save);return;}
-            if(slot.id().equals("vpn")) {
-                detail="不可用";
-                try {
-                    var cm=getContext().getSystemService(android.net.ConnectivityManager.class);
-                    if(cm!=null) {
-                        state=1;
-                        for(var network:cm.getAllNetworks()) {
-                            var caps=cm.getNetworkCapabilities(network);
-                            if(caps!=null&&caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)){state=2;break;}
-                        }
-                        detail=state==2?"已连接":"未连接";
-                    }
-                }catch(RuntimeException ignored){}
-            }
             if(slot.connection()) { drawConnectionGroup(c,w,h); return; }
             boolean on=state==2;
             if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xff17171a:0xfff7f7fa;
-            p.setStyle(Paint.Style.FILL);p.setColor(on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xfff5f5f7:0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(on && slot.id().equals("lower_power_mode") ? Color.WHITE : ink==0xff17171a ? 0xfff5f5f7 : 0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
             ControlSymbol glyph=switch(slot.id()){case "music"->ControlSymbol.MUSIC;case "brightness"->ControlSymbol.SUN;case "volume"->ControlSymbol.SPEAKER;default->ControlSymbol.forSpec(slot.id());};if(glyph!=null)glyph.paint(c,p,path,slot.w()==1?w/2:u/2,h/2,u*.46f,on?switch(slot.id()){case "wifi","bluetooth"->0xff3696ea;case "cellular"->0xff46b85e;case "offline"->0xffff8b37;default->ink;}:ink,on);
             if(glyph==null) {
                 View icon=source==null?null:source.findViewById(android.R.id.icon);
                 float cx=slot.w()==1?w/2:u/2;
-                if(icon instanceof ImageView image && image.getDrawable()!=null) {
+                if (originalIcon != null) {
+                    originalIcon.setBounds(Math.round(cx-u*.23f),Math.round(h*.27f),Math.round(cx+u*.23f),Math.round(h*.73f));
+                    originalIcon.setTint(ink);
+                    originalIcon.draw(c);
+                } else if(icon instanceof ImageView image && image.getDrawable()!=null) {
                     var drawable=image.getDrawable(); Rect old=new Rect(drawable.getBounds());
                     int save=c.save();c.translate(cx-u*.23f,h*.27f);
                     try { drawable.setBounds(0,0,(int)(u*.46f),(int)(u*.46f)); drawable.draw(c); }

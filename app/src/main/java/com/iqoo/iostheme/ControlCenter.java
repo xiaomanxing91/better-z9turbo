@@ -49,10 +49,9 @@ final class ControlCenter {
     static String apply(ViewGroup grid) {
         boolean live = grid.getWidth() > 0 && liveGrid(grid);
         boolean modeChanged = (grid.getTag(LIVE) == Boolean.TRUE) != live;
-        if (modeChanged) {
-            grid.setTag(LIVE, live ? Boolean.TRUE : null);
-            updateExistingIcons(grid, live);
-        }
+        if (modeChanged) grid.setTag(LIVE, live ? Boolean.TRUE : null);
+        // The grid can survive a complete replacement of its children.
+        if (live || modeChanged) updateExistingIcons(grid, live, modeChanged);
         String type = grid.getClass().getName();
         if (FIXED.equals(type)) {
             View connection = direct(grid, CONNECT_GROUP);
@@ -76,15 +75,20 @@ final class ControlCenter {
         }
         if (CUSTOM.equals(type)) {
             boolean packed = live && compact(grid);
-            for (int i = 0; i < grid.getChildCount(); i++) {
-                View tile = grid.getChildAt(i);
-                if (TILE.equals(tile.getClass().getName()) && tile instanceof ViewGroup group
-                        && group.getChildCount() > 1 && named(group.getChildAt(1), "tile_label"))
-                    clipLabel(group.getChildAt(1), packed);
-            }
+            applyLabels(grid, live);
             if (packed) return "shade grid compacted";
         }
         return null;
+    }
+
+    private static void applyLabels(ViewGroup grid, boolean live) {
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View tile = grid.getChildAt(i);
+            if (!(tile instanceof ViewGroup group) || !TILE.equals(tile.getClass().getName())) continue;
+            View label = group.getChildCount() > 1 && named(group.getChildAt(1), "tile_label")
+                    ? group.getChildAt(1) : child(tile, "tile_label");
+            if (label != null) clipLabel(label, live);
+        }
     }
 
     // Native press animations scale the whole tile, exposing text below the
@@ -134,7 +138,7 @@ final class ControlCenter {
         String type = grid.getClass().getName();
         return (FIXED.equals(type) && named(grid, "vivo_super_fixed_qs_tile_layout")
                 || CUSTOM.equals(type) && named(grid, "vivo_super_custom_qs_tile_layout"))
-                && !XposedHelpers.getBooleanField(grid, "mIsCustomizing");
+                && ControlPages.liveGrid(grid, XposedHelpers.getBooleanField(grid, "mIsCustomizing"));
     }
 
     static boolean portrait(View view) {
@@ -157,18 +161,23 @@ final class ControlCenter {
 
     private record TileIcon(ControlSymbol symbol, int state, boolean fixed, int tint, boolean editing) { }
 
-    static void refreshAfterEdit(ViewGroup fixed) {
-        if (fixed == null || !(fixed.getParent() instanceof ViewGroup parent)) return;
+    static boolean refreshAfterEdit(View panel) {
+        View fixed = child(panel, "vivo_super_fixed_qs_tile_layout");
+        if (fixed == null || !(fixed.getParent() instanceof ViewGroup parent) || !liveGrid(fixed)) return false;
+        boolean ready = true;
         for (int i = 0; i < parent.getChildCount(); i++) {
             View grid = parent.getChildAt(i);
-            if (!liveGrid(grid)) continue;
+            if (!(grid instanceof ViewGroup group) || !(grid == fixed || CUSTOM.equals(grid.getClass().getName()))) continue;
+            if (!liveGrid(grid) || grid.getWidth() == 0) { ready = false; continue; }
             grid.setTag(LIVE, Boolean.TRUE);
-            updateExistingIcons(grid, true);
-            grid.requestLayout();
+            if (grid != fixed) applyLabels(group, true);
+            updateExistingIcons(grid, true, true);
         }
+        if (ready) parent.requestLayout();
+        return ready;
     }
 
-    private static void updateExistingIcons(View view, boolean live) {
+    private static void updateExistingIcons(View view, boolean live, boolean redraw) {
         if (view instanceof ImageView image && SLASH.equals(image.getClass().getName())) {
             if (live && image.getParent() instanceof View owner
                     && ICON_VIEW.equals(owner.getClass().getName())) {
@@ -185,9 +194,9 @@ final class ControlCenter {
                 }
                 if (state != null) cacheTileIcon(owner, image, state);
             }
-            image.invalidate();
+            if (redraw) image.invalidate();
         } else if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) updateExistingIcons(group.getChildAt(i), live);
+            for (int i = 0; i < group.getChildCount(); i++) updateExistingIcons(group.getChildAt(i), live, redraw);
         }
     }
 
@@ -198,9 +207,11 @@ final class ControlCenter {
             if (image.getTag(ICON) instanceof TileIcon cached && !cached.fixed) image.setTag(ICON, null);
             return;
         }
-        ControlSymbol symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(owner, "mIconSpec"));
-        if (symbol == null && state != null) try {
-            symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(state, "spec"));
+        String spec = (String) XposedHelpers.getObjectField(owner, "mIconSpec");
+        ControlSymbol symbol = ControlSymbol.forSpec(spec);
+        if (!ControlSymbol.nativeIcon(spec) && state != null && (symbol == null || symbol == ControlSymbol.PERFORMANCE)) try {
+            String stateSpec = (String) XposedHelpers.getObjectField(state, "spec");
+            if (symbol == null || ControlSymbol.nativeIcon(stateSpec)) symbol = ControlSymbol.forSpec(stateSpec);
         } catch (RuntimeException | LinkageError ignored) {}
         TileIcon next = symbol == null || state == null || XposedHelpers.getBooleanField(state, "disabledByPolicy")
                 ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false, stateTint(state), editing);
@@ -278,7 +289,7 @@ final class ControlCenter {
         }
         android.graphics.ColorFilter previous = paint.getColorFilter();
         try {
-            paint.setColorFilter(filter);
+            paint.setColorFilter(symbol == ControlSymbol.BATTERY && icon.state == 2 ? null : filter);
             symbol.paint(canvas, paint, path, cx, cy,
                     edge * ratio, (color & 0xffffff) | alpha << 24, icon.state == 2);
         } finally { paint.setColorFilter(previous); }
@@ -618,6 +629,18 @@ final class ControlCenter {
             return rect != null && rect.left == view.getLeft() && rect.top == view.getTop()
                     && rect.right == view.getRight() && rect.bottom == view.getBottom();
         }
+    }
+
+    static boolean activeSaver(View tile) {
+        try {
+            Object state = XposedHelpers.getObjectField(tile, "mQSTileState");
+            if (state == null || XposedHelpers.getIntField(state, "state") != 2
+                    || XposedHelpers.getBooleanField(state, "disabledByPolicy")) return false;
+            View icon = tile.findViewById(android.R.id.icon);
+            if (icon != null && icon.getParent() instanceof View owner && ICON_VIEW.equals(owner.getClass().getName()))
+                return "lower_power_mode".equals(XposedHelpers.getObjectField(owner, "mIconSpec"));
+            return "lower_power_mode".equals(XposedHelpers.getObjectField(state, "spec"));
+        } catch (RuntimeException | LinkageError ignored) { return false; }
     }
 
     static boolean isRingTile(View tile) {

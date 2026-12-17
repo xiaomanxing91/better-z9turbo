@@ -42,6 +42,14 @@ public final class PageMotionCheck {
     }
 
     public static void main(String[] args) {
+        for (float limit : new float[]{88, 176, 264, 352}) {
+            float held = PageMotion.stretch(limit, 0, limit);
+            check(held > .4f * limit && held < .5f * limit, "drag lost or undamped");
+            near(PageMotion.stretch(0, held, limit), held, "regrab jumped");
+            check(PageMotion.stretch(10*limit, held, limit) <= limit, "stretch exceeded limit");
+            near(PageMotion.stretch(-3*limit, held, limit), 0, "drag back past resting position");
+            near(held * (1-PageMotion.spring(1)), 0, "residual offset");
+        }
         int frames = 0;
         for (int hz : new int[]{60, 90, 120, 144}) {
             float peak = 0f;
