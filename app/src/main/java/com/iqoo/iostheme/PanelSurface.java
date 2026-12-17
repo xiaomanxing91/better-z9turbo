@@ -11,6 +11,35 @@ import de.robv.android.xposed.XposedHelpers;
 
 /** Build the two native surface views without inflating another set of switch controllers. */
 final class PanelSurface {
+    static final String DELEGATOR = "com.vivo.blur.VivoMaterialBlurDelegator";
+    private static final int STYLE = 0x1f00a041;
+    private record Style(int first, int second, int theme) { }
+
+    // XML does not include the material the plugin assigns after inflation.
+    // A layer may be styled before it has a parent. Only read the two style
+    // IDs back from the actual first-page connection card.
+    static void assigned(View view, int first, int second) {
+        if (view == null) return;
+        String type = view.getClass().getName();
+        if (!type.endsWith(".VivoEffectFrameLayout") && !type.endsWith(".VivoEffectImageView")) return;
+        view.setTag(STYLE, new Style(first, second, night(view)));
+    }
+
+    private static boolean hasMaterial(View layer) {
+        try {
+            Class<?> api = XposedHelpers.findClass(DELEGATOR,layer.getClass().getClassLoader());
+            return Boolean.TRUE.equals(XposedHelpers.callStaticMethod(api,"hasSetMaterial",layer));
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
+    }
+
+    private boolean applyLiveStyle(View source, View target) {
+        if (!(source.getTag(STYLE) instanceof Style style) || style.theme != mode) return false;
+        try {
+            Class<?> api = XposedHelpers.findClass(DELEGATOR,source.getClass().getClassLoader());
+            XposedHelpers.callStaticMethod(api,"setMaterial",target,style.first,style.second);
+            return hasMaterial(target);
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
+    }
     private Drawable cardBase;
     private int cardTint;
     private View sample;
@@ -95,8 +124,9 @@ final class PanelSurface {
     private static void report(int mode) {
         if ((logged & mode) != 0) return;
         logged |= mode;
-        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v40 surface " +
-                (mode == 1 ? "frame+image blur" : mode == 2 ? "frame+image drawable" : "resource fallback"));
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v41 surface " +
+                (mode == 8 ? "live connection material verified" : mode == 1 ? "frame+image blur" :
+                        mode == 2 ? "frame+image drawable" : "resource fallback"));
     }
 
     private static Object parameter(Object helper, String field) {
@@ -107,9 +137,11 @@ final class PanelSurface {
     private static boolean refresh(View layer, float radius) {
         try {
             XposedHelpers.callMethod(layer,"setCustomRadius",radius,radius);
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+        try {
             XposedHelpers.callMethod(layer,"refreshBlur",true);
-            return Boolean.TRUE.equals(XposedHelpers.callMethod(layer,"supportBlur"));
-        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+        return hasMaterial(layer);
     }
 
     void resize(float next) {
@@ -127,6 +159,10 @@ final class PanelSurface {
                 copyMaterial(host,effect,mode);
                 copyMaterial(src,dst,mode);
                 boolean frameBlur = refresh(effect,next), imageBlur = refresh(dst,next);
+                boolean liveFrame = applyLiveStyle(host,effect), liveImage = applyLiveStyle(src,dst);
+                if (liveFrame || liveImage) report(8);
+                frameBlur |= liveFrame;
+                imageBlur |= liveImage;
                 boolean blur = frameBlur || imageBlur;
                 nativeBase = blur || dst.getDrawable()!=null || dst.getBackground()!=null
                         || effect.getBackground()!=null || effect.getForeground()!=null;

@@ -13,6 +13,7 @@ import android.view.Gravity;
 final class CarrierBadge extends Drawable {
     private final TextView carrier;
     private final int originalMax;
+    private final int originalGravity;
     private final TextUtils.TruncateAt originalEllipsize;
     private final LinearLayout row;
     private final ImageView badge;
@@ -40,6 +41,7 @@ final class CarrierBadge extends Drawable {
         label = name;
         row = parent;
         originalMax = text.getMaxWidth();
+        originalGravity = text.getGravity();
         originalEllipsize = text.getEllipsize();
         d = text.getResources().getDisplayMetrics().density;
         p.setTextAlign(Paint.Align.CENTER);
@@ -59,6 +61,10 @@ final class CarrierBadge extends Drawable {
         params.leftMargin = leading;
         params.rightMargin = gap;
         row.addView(badge,row.indexOfChild(text),params);
+        // A single-line, horizontally scrolling TextView can use a virtual
+        // line thousands of pixels wide. Keep the line in the measured slot.
+        carrier.setHorizontallyScrolling(false);
+        carrier.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         carrier.setEllipsize(TextUtils.TruncateAt.END);
     }
 
@@ -68,7 +74,6 @@ final class CarrierBadge extends Drawable {
             int available = SimLabels.carrierWidth(limit,left,width,gap,originalMax);
             if (available != carrier.getMaxWidth()) carrier.setMaxWidth(available);
         }
-        if (carrier.getScrollX() != 0) carrier.scrollTo(0,carrier.getScrollY());
         int visibility = carrier.getVisibility();
         if (badge.getVisibility()!=visibility) badge.setVisibility(visibility);
         if (p.getColor() != carrier.getCurrentTextColor()) badge.invalidate();
@@ -76,6 +81,8 @@ final class CarrierBadge extends Drawable {
 
     private void remove() {
         if (badge.getParent() == row) row.removeView(badge);
+        carrier.setGravity(originalGravity);
+        carrier.setHorizontallyScrolling(true);
         carrier.setEllipsize(originalEllipsize);
         carrier.setMaxWidth(originalMax >= 0 ? originalMax : Integer.MAX_VALUE);
     }

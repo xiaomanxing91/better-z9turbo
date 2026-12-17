@@ -249,6 +249,12 @@ final class ControlPages {
     static boolean windowTouch(View window, MotionEvent event) {
         Object panel = XposedHelpers.getObjectField(window, "mVivoQSPanel");
         if (!(panel instanceof View view) || !(view.getTag(BOUND) instanceof ControlPages p)) return false;
+        // The native detail may take over dispatch mid-drag. Continue sending
+        // this pointer to the rail that received DOWN until its actual release.
+        if (p.chrome.rail.scrubbing && p.music.rail != null && event.getActionMasked() != MotionEvent.ACTION_DOWN) {
+            p.music.forward(p.chrome.rail,event);
+            return true;
+        }
         if (p.music.touch(event)) return true;
         return p.handlePull(window, event);
     }
@@ -326,7 +332,7 @@ final class ControlPages {
                     && !chrome.rail.scrubbing && chrome.rail.handoff == null;
             if (page == FAVORITES && !opening) return false;
             if (chrome.hits(x, y) || page == MUSIC || (pageReady && page == CONNECTIONS
-                    && hit(connectionPage, x, y, false) && y < connectionBottom())) return false;
+                    && connectionPage != null && connectionPage.hitsTile(x,y))) return false;
             outside = true;
             outsideTap = pageReady;
             downX = x; downY = y;
@@ -341,10 +347,9 @@ final class ControlPages {
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             outside = false;
             if (action == MotionEvent.ACTION_UP && outsideTap && showing) {
-                if (page == MUSIC) closeShade();
+                if (page == MUSIC || page == CONNECTIONS) closeShade();
                 else if (opening && page == FAVORITES && connection != null && connection.ready())
                     connection.smallEntry.performClick();
-                else if (!opening) select(FAVORITES, true);
             }
         }
         return true;
@@ -609,12 +614,6 @@ final class ControlPages {
         if (showing) chrome.followPanel();
     }
 
-    private float connectionBottom() {
-        int[] location = new int[2];
-        connectionPage.getLocationOnScreen(location);
-        return location[1] + connectionPage.contentHeight() + Math.max(0f, stretch);
-    }
-
     private void returnStretch() {
         if (stretchReturn != null) stretchReturn.cancel();
         if (stretch == 0f || !ValueAnimator.areAnimatorsEnabled()) { setStretch(0f); return; }
@@ -731,7 +730,8 @@ final class ControlPages {
         };
         private final Runnable launch = () -> {
             if (page != MUSIC || exiting || closing || mediaContent == null) return;
-            if (chrome.rail.scrubbing || seen || requested) return;
+            if (seen || requested) return;
+            if (chrome.rail.handoff != null && chrome.rail.handoff.target != MUSIC) return;
             requested = true;
             panel.postDelayed(timeout, 1450);
             try {
@@ -762,7 +762,13 @@ final class ControlPages {
             View current = ControlCenter.child(host, "vivo_qs_detail_container");
             if (!active(current)) {
                 detachRail();
-                if (seen && (current == null || !current.isShown())) clearPage(true);
+                if (seen && (current == null || !current.isShown())) {
+                    // The music service can consume outside touches in its own
+                    // window. A dismissal from page 2 ends the shade. Navigation
+                    // explicitly calls leave() before asking the service to hide.
+                    if (!closing && !exiting && afterMusic < 0 && !edit.editing()) closeShade();
+                    clearPage(true);
+                }
                 return;
             }
             if (detail != current || card == null && current != null && current.isShown()) {
@@ -788,7 +794,9 @@ final class ControlPages {
             decor.getOverlay().add(rail);
             placeRail();
             rail.updateHighlight(MUSIC);
-            chrome.rail.setVisibility(View.INVISIBLE);
+            // Preserve the original touch target while a drag opens the player.
+            if (chrome.rail.scrubbing) chrome.rail.setAlpha(0f);
+            else chrome.rail.setVisibility(View.INVISIBLE);
         }
 
         private void placeRail() {
@@ -803,6 +811,13 @@ final class ControlPages {
             position(rail, left, top, rail.getMeasuredWidth(),rail.getMeasuredHeight());
         }
 
+        private void forward(Chrome.Rail receiver, MotionEvent e) {
+            rail.getLocationOnScreen(location);
+            MotionEvent copy = MotionEvent.obtain(e);
+            copy.setLocation(e.getRawX() - location[0], e.getRawY() - location[1]);
+            try { receiver.dispatchTouchEvent(copy); } finally { copy.recycle(); }
+        }
+
         boolean touch(MotionEvent e) {
             if (page != MUSIC || rail == null || !active(detail)) return false;
             int action = e.getActionMasked();
@@ -810,13 +825,13 @@ final class ControlPages {
                 rail.getLocationOnScreen(location);
                 downX = e.getRawX(); downY = e.getRawY();
                 tracking = downX >= location[0] && downY >= location[1] && downY < location[1] + rail.getHeight();
-                blank = !tracking && card != null && card.isShown() && card.getWidth() > 0 && !hit(card, downX, downY, false);
+                // The system hides the placeholder once the actual media service
+                // appears. Its laid-out bounds are still valid for outside taps.
+                blank = !tracking && card != null && card.isAttachedToWindow() && card.getWidth() > 0
+                        && card.getHeight() > 0 && !insideBounds(card, downX, downY, false);
             }
             if (tracking) {
-                rail.getLocationOnScreen(location);
-                MotionEvent copy = MotionEvent.obtain(e);
-                copy.setLocation(e.getRawX() - location[0], e.getRawY() - location[1]);
-                try { rail.dispatchTouchEvent(copy); } finally { copy.recycle(); }
+                forward(rail,e);
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) tracking = false;
                 return true;
             }
@@ -886,6 +901,10 @@ final class ControlPages {
 
     static boolean hit(View view, float x, float y, boolean circle) {
         if (view == null || !view.isShown() || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
+        return insideBounds(view,x,y,circle);
+    }
+
+    private static boolean insideBounds(View view, float x, float y, boolean circle) {
         // Screen coordinates include the window offset; the inverse also handles scaled parents.
         int[] screen = new int[2], window = new int[2];
         View decor = view.getRootView();
@@ -1080,7 +1099,7 @@ final class ControlPages {
             // Fade the outer controls with the native cards during a shade fling.
             float cardAlpha = page == FAVORITES && !detailSuspended && (exiting || pull < .99f)
                     && fadeSource(mediaContent) && mediaContent.isShown() ? PageMotion.clamp(mediaContent.getAlpha()) : 1f;
-            setOpacity(rail, Math.min(railAlpha, cardAlpha));
+            setOpacity(rail, music.rail != null ? 0f : Math.min(railAlpha, cardAlpha));
 
             // The button views live in the moving panel, while the status row is hosted by
             // its sibling. Drive both in window space from the same native pull height.
@@ -1429,8 +1448,8 @@ final class ControlPages {
                 hovered = target;
                 // Closing the player detaches this rail. Keep the pointer until UP
                 // so the last hovered button, not the first crossed one, wins.
-                if (this == music.rail) {
-                    updateHighlight(target);
+                if (music.rail != null && page == MUSIC) {
+                    music.rail.updateHighlight(target);
                     return;
                 }
                 if (available(target) && target != (handoff == null ? page : handoff.target)) retarget(target);
@@ -1519,15 +1538,15 @@ final class ControlPages {
                 int destination = hovered;
                 stopTracking();
                 if (wasScrubbing) {
-                    if (this == music.rail) {
+                    if (music.rail != null && page == MUSIC) {
+                        if (this == chrome.rail) setVisibility(INVISIBLE);
                         animatePop(-1);
-                        updateHighlight(MUSIC);
+                        music.rail.updateHighlight(MUSIC);
                         stopAnimation();
                         if (up && destination >= 0 && destination != MUSIC && available(destination)) select(destination,true);
                         else rebound();
                         return;
                     }
-                    if (page == MUSIC && !music.seen && this == chrome.rail && (handoff == null || handoff.target == MUSIC)) music.open();
                     animatePop(-1);
                     if (!up && handoff != null && handoff.target != page) retarget(page);
                     stopAnimation();

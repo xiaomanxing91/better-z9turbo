@@ -54,6 +54,8 @@ public final class MainHook implements IXposedHookLoadPackage {
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam pkg) {
         if (!SYSTEM.equals(pkg.packageName) || !SYSTEM.equals(pkg.processName)) return;
         ClassLoader cl = pkg.classLoader;
+        Class<?> materialApi = XposedHelpers.findClassIfExists(PanelSurface.DELEGATOR,cl);
+        if (materialApi != null) observeMaterial(cl);
         hook(cl, BAR, "onFinishInflate", after(p -> {
             View root = (View) p.thisObject;
             View clock = find(root, "clock");
@@ -92,6 +94,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 ClassLoader loader = clock.getClass().getClassLoader();
                 if (loader != null && loader != panelLoader) {
                     panelLoader = loader;
+                    if (XposedHelpers.findClassIfExists(PanelSurface.DELEGATOR,loader) != materialApi) observeMaterial(loader);
                     hook(loader, ControlCenter.TILE, "showOrHideShadowLabel", boolean.class, new XC_MethodHook() {
                         @Override protected void beforeHookedMethod(MethodHookParam p) {
                             if (Boolean.TRUE.equals(p.args[0]) && ControlCenter.iconOnly((View) p.thisObject))
@@ -634,6 +637,11 @@ public final class MainHook implements IXposedHookLoadPackage {
         };
     }
 
+    private void observeMaterial(ClassLoader loader) {
+        hook(loader, PanelSurface.DELEGATOR, "setMaterial", View.class, int.class, int.class,
+                after(paint -> PanelSurface.assigned((View) paint.args[0], (int) paint.args[1], (int) paint.args[2])));
+    }
+
     private void hook(ClassLoader cl, String owner, String name, Object... args) {
         try {
             if (XposedHelpers.findAndHookMethod(owner, cl, name, args) == null)
@@ -646,5 +654,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v40] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v41] " + message); }
 }

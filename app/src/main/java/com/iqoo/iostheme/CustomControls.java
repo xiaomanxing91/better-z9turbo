@@ -36,6 +36,12 @@ final class CustomControls extends FrameLayout {
     private float lastPull;
     private int pullRoom, contentHeight;
     int contentHeight() { return contentHeight; }
+    boolean hitsTile(float x, float y) {
+        for (int i=0; i<getChildCount(); i++) {
+            if (ControlPages.hit(getChildAt(i),x,y,false)) return true;
+        }
+        return false;
+    }
     void reservePull(int room) {
         if (pullRoom == room) return;
         pullRoom = room;
