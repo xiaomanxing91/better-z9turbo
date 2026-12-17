@@ -29,6 +29,11 @@ final class PanelBattery {
 
     void draw(Canvas c, float width, float height, int level, boolean charging,
               boolean fast, boolean saver, int tint, float reveal) {
+        draw(c, width, height, level, charging, fast, saver, tint, reveal, 0f);
+    }
+
+    void draw(Canvas c, float width, float height, int level, boolean charging,
+              boolean fast, boolean saver, int tint, float reveal, float digits) {
         float unit = Math.min(width / 63f, height / 14f);
         if (unit <= 0f) return;
         int save = c.save();
@@ -54,7 +59,7 @@ final class PanelBattery {
             float w = BatteryFace.slotWidth(unit) / unit;
             float h = BatteryFace.slotHeight(unit) / unit;
             c.translate(63f - w, (14f - h) * .5f);
-            face.draw(c, w, h, level, charging, fast, saver, tint, false);
+            face.draw(c, w, h, level, charging, fast, saver, tint, digits);
         } finally { c.restoreToCount(save); }
     }
 }

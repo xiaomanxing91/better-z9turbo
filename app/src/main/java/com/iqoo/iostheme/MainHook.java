@@ -62,6 +62,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 styleClock((TextView) clock, true);
                 homeClock = new WeakReference<>((TextView) clock);
                 HomeStatus.bind(root, (TextView) clock);
+                BatteryFlight.bindHome(root);
                 syncStatus();
                 once("home clock styled");
             }
@@ -119,14 +120,6 @@ public final class MainHook implements IXposedHookLoadPackage {
                     hook(loader, ControlPages.SCROLLER, "onInterceptTouchEvent", MotionEvent.class,
                             after(touch -> {
                                 if (ControlPages.keepNativeCardTouch((View) touch.thisObject)) touch.setResult(false);
-                            }));
-                    hook(loader, ControlCenter.TILE, "getCircleColorFromParams",
-                            ControlCenter.TILE + "$SuperQSTileViewParams", after(color -> {
-                                if (ControlCenter.isRingTile((View) color.thisObject)) {
-                                    Object palette = XposedHelpers.getObjectField(color.args[0], "mQSTileBgColorParams");
-                                    int normal = XposedHelpers.getIntField(palette, "mBgDisableColor");
-                                    color.setResult(Color.luminance(normal) > .35f ? 0x66404048 : normal);
-                                }
                             }));
                     ShadeMotion.install(loader);
                     hook(loader, ControlPages.WINDOW, "updateExpandedHeight", float.class,
@@ -386,7 +379,11 @@ public final class MainHook implements IXposedHookLoadPackage {
                         if (ControlHeader.expandedMeter(root, icon)) {
                             drawers.get().panelBattery.draw(canvas, icon.getWidth(), icon.getHeight(),
                                     level, charging, fastCharging, saver, tint, ControlHeader.of(root).percent());
-                        } else drawers.get().battery(canvas, icon, level, charging, fastCharging, saver, tint);
+                        } else {
+                            if (BAR.equals(root.getClass().getName()))
+                                BatteryFlight.home(icon, level, charging, fastCharging, saver, tint);
+                            drawers.get().battery(canvas, icon, level, charging, fastCharging, saver, tint);
+                        }
                     }
                     finally { canvas.restoreToCount(save); }
                     p.setResult(null);
@@ -649,5 +646,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v37] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v38] " + message); }
 }

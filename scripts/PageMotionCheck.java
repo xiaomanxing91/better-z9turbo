@@ -81,6 +81,11 @@ public final class PageMotionCheck {
 
     public static void main(String[] args) {
         checkHeaderTrack();
+        near(PageMotion.batteryTravel(0),0,"battery origin");
+        near(PageMotion.batteryTravel(1),1,"battery destination");
+        near(PageMotion.actionScale(1),1,"action did not settle");
+        check(PageMotion.actionScale(.65f)>1f, "action spring never overshoots");
+        check(PageMotion.homeFade(.1f) > .5f && PageMotion.homeFade(.31f)==0, "home icon handoff");
         for (float limit : new float[]{88, 176, 264, 352}) {
             float held = PageMotion.stretch(limit, 0, limit);
             check(held > .4f * limit && held < .5f * limit, "drag lost or undamped");
@@ -109,8 +114,14 @@ public final class PageMotionCheck {
                 check(service <= space + .001f, "label appeared before room was available");
                 check(PageMotion.serviceSpace(t, 0) == 0 && PageMotion.serviceReveal(t, 0) == 0, "empty service row");
                 check(PageMotion.serviceSpace(1, spring) <= 1.05f, "service spring overshot");
-                check(PageMotion.headerOffset(t, 400) <= 0f, "overshoot on drag");
-                if (f > 0) check(PageMotion.headerOffset(t, 400) > PageMotion.headerOffset((f - 1f) / hz, 400), "stalled header");
+                float travel = PageMotion.batteryTravel(t);
+                float right = 1190 - 63 * travel, center = 68 + 308 * travel;
+                check(right <= 1190 && right >= 1126 && center >= 68 && center <= 379, "battery left flight bounds");
+                check(PageMotion.actionScale(t) >= .57f && PageMotion.actionScale(t) <= 1.04f, "excess action scale");
+                if (f > 0) {
+                    float prior = PageMotion.batteryTravel((f-1f)/hz);
+                    check(travel >= prior-.002f && travel-prior < .13f, "battery jumped or reversed");
+                }
                 frames++;
             }
             check(peak > 1.015f && PageMotion.spring(1) == 1f, "spring does not settle");

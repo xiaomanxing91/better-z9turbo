@@ -275,7 +275,6 @@ enum ControlSymbol {
                 }
                 case CELLULAR -> {
                     for (int i = 0; i < 4; i++) {
-                        p.setAlpha(i == 3 ? (color >>> 24) * 2 / 3 : color >>> 24);
                         float x = 1.6f + 5.45f * i;
                         c.drawRoundRect(x, 15.9f - i * 3.9f, x + 4.3f, 20.4f, 1.35f, 1.35f, p);
                     }

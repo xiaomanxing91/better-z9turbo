@@ -52,6 +52,11 @@ final class BatteryFace {
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
               boolean saver, int tint, boolean insideNumber) {
+        draw(c, width, height, level, charging, fastCharging, saver, tint, insideNumber ? 1f : 0f);
+    }
+
+    void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
+              boolean saver, int tint, float digitsAlpha) {
         int save = c.save();
         try {
             float unit = Math.min(width / 27f, height / 13f);
@@ -80,7 +85,7 @@ final class BatteryFace {
             c.drawRoundRect(0, .1f, 24.55f, 12.9f, 4.1f, 4.1f, paint);
             c.restoreToCount(clip);
 
-            if (!insideNumber) {
+            if (digitsAlpha <= 0f) {
                 if (fastCharging) drawBolt(c, (24.55f - 5.05f) * .5f, tint);
                 return;
             }
@@ -88,6 +93,7 @@ final class BatteryFace {
             // Measure at a large size to avoid rounding a one-pixel gap away.
             String text = Integer.toString(level);
             paint.setColor(foreground);
+            paint.setAlpha(Math.round(Color.alpha(foreground) * digitsAlpha));
             paint.setTypeface(digits);
             paint.setTextSize(100f);
             paint.getTextBounds(text, 0, text.length(), ink);
@@ -102,7 +108,10 @@ final class BatteryFace {
             c.scale(scale * unit / horizontal, scale);
             c.drawText(text, -ink.left, -ink.exactCenterY(), paint);
             c.restoreToCount(label);
-            if (fastCharging) drawBolt(c, left + textWidth + gap, tint);
+            if (fastCharging) {
+                float middle = (24.55f - 5.05f) * .5f;
+                drawBolt(c, middle + (left + textWidth + gap - middle) * digitsAlpha, tint);
+            }
         } finally { c.restoreToCount(save); }
     }
 

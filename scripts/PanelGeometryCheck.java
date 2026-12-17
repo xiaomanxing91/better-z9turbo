@@ -15,12 +15,12 @@ public final class PanelGeometryCheck {
                 float t = i/(float)hz;
                 float travel = PageMotion.arrive(t,.10f);
                 float x = 23*PageMotion.signalArc(travel);
-                float y = 19+65*PageMotion.arrive(t,.035f);
+                float y = 19+65*PageMotion.batteryTravel(t);
                 float label = PageMotion.pop(t,.24f), status = PageMotion.pop(t,.34f);
                 check(Math.abs(x-prevX)<4 && Math.abs(y-prevY)<5,"header discontinuity");
                 check(label>=0 && label<=1.04f && status>=0 && status<=1.04f,"pop overshoot");
                 if (t>.25f && t<.34f) check(label>0 && status==0,"reveal order");
-                if (t>.12f) check(y - (41+PageMotion.headerOffset(t,115)) > 26,"power overlaps battery");
+                if (PageMotion.actionReveal(t)>0) check(y - 41 > 7+19*PageMotion.actionScale(t),"power overlaps battery");
                 path[i] = x;
                 prevX=x; prevY=y;
             }

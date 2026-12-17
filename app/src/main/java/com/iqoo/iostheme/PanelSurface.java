@@ -8,13 +8,14 @@ import android.widget.ImageView;
 import android.widget.FrameLayout;
 import de.robv.android.xposed.XposedHelpers;
 
-/** Snapshot a native panel surface, clipped to the target's shape. */
+/** Build the two native surface views without inflating another set of switch controllers. */
 final class PanelSurface {
     private Drawable cardBase;
-    private int cardTint = 0x40ebebeb;
+    private int cardTint;
     private View sample;
     private final Path outline = new Path();
-    private View effect;
+    private View effect, image;
+    private static int logged;
     private boolean nativeBase;
     private float radius;
     void bind(ControlCenter.ConnectionCard card, View fallback) {
@@ -24,29 +25,66 @@ final class PanelSurface {
         readMaterial();
     }
 
-    // OriginOS can keep the material on either the frame or the image below root_view.
+    private static boolean copyMaterial(View source, View target) {
+        try {
+            Object helper = XposedHelpers.callMethod(source, "getMEffectHelper");
+            if (helper == null) return false;
+            Object light = parameter(helper, "mMaterialParamsLight");
+            Object dark = parameter(helper, "mMaterialParamsDark");
+            Object current = parameter(helper, "mMaterialParams");
+            if (light != null && dark != null) XposedHelpers.callMethod(target, "setLightAndDarkMaterialParam", light, dark);
+            else if (current != null) XposedHelpers.callMethod(target, "setMaterialParam", current);
+            else return false;
+            return true;
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
+    }
+
+    private static Drawable cloneOf(Drawable source, View view) {
+        if (source == null || source.getConstantState() == null) return null;
+        Drawable copy = source.getConstantState().newDrawable(view.getResources(), view.getContext().getTheme()).mutate();
+        copy.setAlpha(source.getAlpha());
+        return copy;
+    }
+
+    private static View fromLayout(View source) {
+        var resources = source.getResources();
+        int id = resources.getIdentifier("vivo_super_qs_tile_connect_layout", "layout", "com.vivo.systemuiplugin");
+        if (id != 0) try (var xml = resources.getLayout(id)) {
+            while (xml.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (xml.getEventType() == org.xmlpull.v1.XmlPullParser.START_TAG
+                        && source.getClass().getName().equals(xml.getName()))
+                    return (View) XposedHelpers.newInstance(source.getClass(), source.getContext(), xml);
+            }
+        } catch (Exception | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+        return (View) XposedHelpers.newInstance(source.getClass(), source.getContext());
+    }
+
     void attachEffect(FrameLayout target) {
-        if (!(sample instanceof ViewGroup host)) return;
-        for (View source : new View[]{host, host.getChildAt(0)}) {
-            if (source == null) continue;
-            try {
-                Object helper = XposedHelpers.callMethod(source, "getMEffectHelper");
-                if (helper == null) continue;
-                Object light = parameter(helper, "mMaterialParamsLight");
-                Object dark = parameter(helper, "mMaterialParamsDark");
-                Object current = parameter(helper, "mMaterialParams");
-                if (current == null && (light == null || dark == null)) continue;
-                View layer = (View) XposedHelpers.newInstance(source.getClass(), source.getContext());
-                if (light != null && dark != null) XposedHelpers.callMethod(layer, "setLightAndDarkMaterialParam", light, dark);
-                else if (current != null) XposedHelpers.callMethod(layer, "setMaterialParam", current);
-                else continue;
-                if (!Boolean.TRUE.equals(XposedHelpers.callMethod(layer, "supportBlur"))) continue;
-                layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                target.addView(layer, 0, new FrameLayout.LayoutParams(-1,-1));
-                effect = layer;
-                return;
-            } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
-        }
+        if (!(sample instanceof FrameLayout host) || !(host.getChildAt(0) instanceof ImageView source)) return;
+        try {
+            FrameLayout frame = (FrameLayout) fromLayout(host);
+            ImageView base = (ImageView) fromLayout(source);
+            frame.setId(View.NO_ID); base.setId(View.NO_ID);
+            frame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline out) {
+                    out.setRoundRect(0,0,v.getWidth(),v.getHeight(),radius);
+                }
+            });
+            frame.setClipToOutline(true);
+            frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            frame.setClickable(false); base.setClickable(false);
+            frame.setFocusable(false); base.setFocusable(false);
+            frame.addView(base, new FrameLayout.LayoutParams(-1,-1));
+            target.addView(frame, 0, new FrameLayout.LayoutParams(-1,-1));
+            effect = frame; image = base;
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { report(4); }
+    }
+
+    private static void report(int mode) {
+        if ((logged & mode) != 0) return;
+        logged |= mode;
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v38 surface " +
+                (mode == 1 ? "frame+image blur" : mode == 2 ? "frame+image drawable" : "resource fallback"));
     }
 
     private static Object parameter(Object helper, String field) {
@@ -54,16 +92,38 @@ final class PanelSurface {
         catch (RuntimeException | LinkageError ignored) { return null; }
     }
 
+    private static boolean refresh(View layer, float radius) {
+        try {
+            XposedHelpers.callMethod(layer,"setCustomRadius",radius,radius);
+            XposedHelpers.callMethod(layer,"refreshBlur",true);
+            return Boolean.TRUE.equals(XposedHelpers.callMethod(layer,"supportBlur"));
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
+    }
+
     void resize(float next) {
-        if (effect == null || next <= 0 || radius == next) return;
+        if (effect == null || next <= 0 || !effect.isAttachedToWindow() || radius == next) return;
         radius = next;
+        effect.invalidateOutline();
         nativeBase = false;
         try {
-            XposedHelpers.callMethod(effect,"setCustomRadius",next,next);
-            XposedHelpers.callMethod(effect,"refreshBlur",true);
-            nativeBase = Boolean.TRUE.equals(XposedHelpers.callMethod(effect,"supportBlur"));
+            if (sample instanceof ViewGroup host && host.getChildAt(0) instanceof ImageView src && image instanceof ImageView dst) {
+                effect.setVisibility(View.VISIBLE);
+                effect.setBackground(cloneOf(host.getBackground(),effect));
+                effect.setForeground(cloneOf(host.getForeground(),effect));
+                dst.setBackground(cloneOf(src.getBackground(),dst));
+                dst.setImageDrawable(cloneOf(src.getDrawable(),dst));
+                dst.setImageTintList(src.getImageTintList());
+                dst.setImageAlpha(src.getImageAlpha());
+                dst.setScaleType(src.getScaleType());
+                boolean frameParams = copyMaterial(host,effect), imageParams = copyMaterial(src,dst);
+                boolean frameBlur = refresh(effect,next), imageBlur = refresh(dst,next);
+                boolean blur = frameParams && frameBlur || imageParams && imageBlur;
+                nativeBase = blur || dst.getDrawable()!=null || dst.getBackground()!=null || effect.getBackground()!=null;
+                report(blur ? 1 : nativeBase ? 2 : 4);
+            }
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
         effect.setVisibility(nativeBase ? View.VISIBLE : View.INVISIBLE);
+        if (effect.getParent() instanceof View parent) parent.invalidate();
     }
 
     void readMaterial() {

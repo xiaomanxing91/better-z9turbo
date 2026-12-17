@@ -84,7 +84,18 @@ final class PageMotion {
         return ease((pull - .10f) / .21f) * (1f - clamp(held));
     }
 
-    static float headerOffset(float pull, float travel) { return -travel * (1f - clamp(pull)); }
+    static float actionReveal(float progress) { return ease((progress - .36f) / .14f); }
+
+    static float actionScale(float progress) {
+        return .58f + .42f * spring(clamp((progress - .36f) / .62f));
+    }
+
+    static float batteryTravel(float progress) {
+        // Give the eye time to follow the short trip from the corner.
+        return .42f * arrive(progress, 0f) + .58f * ease(progress / .77f);
+    }
+
+    static float homeFade(float progress) { return 1f - ease(progress / .31f); }
 
     static float headerAlpha(float pull, float held) { return ease(pull * 1.75f) * (1f - clamp(held)); }
 

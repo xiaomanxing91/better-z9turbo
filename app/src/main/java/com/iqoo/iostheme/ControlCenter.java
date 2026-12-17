@@ -70,7 +70,6 @@ final class ControlCenter {
             View media = child(grid, "mix_music_container");
             ControlPages.bind(grid, live, panel, media);
             if (!live) return null;
-            markMedia(grid);
             boolean arranged = sliders(grid);
             if (connected) return "shade connectivity arranged";
             if (arranged) return "shade sliders arranged";
@@ -161,7 +160,7 @@ final class ControlCenter {
         return null;
     }
 
-    private record TileIcon(ControlSymbol symbol, int state, boolean fixed, int tint, boolean editing) { }
+    private record TileIcon(ControlSymbol symbol, int state, int tint, boolean editing) { }
 
     static boolean refreshAfterEdit(View panel) {
         View fixed = child(panel, "vivo_super_fixed_qs_tile_layout");
@@ -206,7 +205,7 @@ final class ControlCenter {
         boolean editing = XposedHelpers.getBooleanField(owner, "mIsCustomizer");
         if (!editing && (!SLASH.equals(image.getClass().getName()) || !XposedHelpers.getBooleanField(owner, "mIsSuper")
                 || XposedHelpers.getBooleanField(owner, "mIsDetailTile"))) {
-            if (image.getTag(ICON) instanceof TileIcon cached && !cached.fixed) image.setTag(ICON, null);
+            if (image.getTag(ICON) instanceof TileIcon) image.setTag(ICON, null);
             return;
         }
         String spec = (String) XposedHelpers.getObjectField(owner, "mIconSpec");
@@ -216,7 +215,7 @@ final class ControlCenter {
             if (symbol == null || ControlSymbol.nativeIcon(stateSpec)) symbol = ControlSymbol.forSpec(stateSpec);
         } catch (RuntimeException | LinkageError ignored) {}
         TileIcon next = symbol == null || state == null || XposedHelpers.getBooleanField(state, "disabledByPolicy")
-                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false, stateTint(state), editing);
+                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), stateTint(state), editing);
         if (next == null ? image.getTag(ICON) != null : !next.equals(image.getTag(ICON))) {
             image.setTag(ICON, next);
             image.invalidate();
@@ -235,6 +234,21 @@ final class ControlCenter {
         return Color.TRANSPARENT;
     }
 
+    static boolean connectionBackground(View source) {
+        ImageView bg = ConnectionCard.background(source);
+        return bg != null && bg.getTag(GROUP_BG) != null;
+    }
+
+    static int tileInk(View source, boolean on) {
+        View icon = source.findViewById(android.R.id.icon);
+        if (icon instanceof ImageView image) {
+            ColorStateList tint = image.getImageTintList();
+            if (tint != null) return tint.getColorForState(image.getDrawableState(), tint.getDefaultColor());
+            if (image.getTag(ICON) instanceof TileIcon data && Color.alpha(data.tint) != 0) return data.tint;
+        }
+        return on ? 0xff17171a : Color.WHITE;
+    }
+
     static boolean drawTileIcon(ImageView image, Canvas canvas, Paint paint, Path path) {
         if (!(image.getTag(ICON) instanceof TileIcon icon) || image.getDrawable() == null)
             return false;
@@ -251,20 +265,15 @@ final class ControlCenter {
         }
         if ((!inGrid && !icon.editing) || !portrait(image) || (conn != null && !conn.arranged)) return false;
         ControlSymbol symbol = icon.symbol;
-        if (symbol == ControlSymbol.PLAY) {
-            // The player supplies the current button label along with the native drawable.
-            // If it doesn't, leave the playing state to the native drawable.
-            symbol = playState(image);
-            if (symbol == null) return false;
-        }
         ColorStateList tint = image.getImageTintList();
         // Follow the native state tint, including intermediate frames. Some tiles
         // use a color filter instead of a tint list.
         android.graphics.ColorFilter filter = image.getColorFilter();
         if (filter == null) filter = image.getDrawable().getColorFilter();
         int color = filter != null ? Color.WHITE : tint != null ? tint.getColorForState(image.getDrawableState(), tint.getDefaultColor())
-                : icon.fixed || Color.alpha(icon.tint) == 0 ? Color.WHITE : icon.tint;
-        int alpha = Color.alpha(color) * image.getImageAlpha() / 255;
+                : Color.alpha(icon.tint) == 0 ? Color.WHITE : icon.tint;
+        boolean groupIcon = conn != null && !icon.editing;
+        int alpha = groupIcon ? image.getImageAlpha() : Color.alpha(color) * image.getImageAlpha() / 255;
         if (icon.state == 0 && !icon.editing) alpha = Math.min(alpha, 110);
         int edge = Math.min(image.getWidth(), image.getHeight());
         float ratio = switch (symbol) {
@@ -272,7 +281,7 @@ final class ControlCenter {
             case PLAY, PAUSE -> .88f;
             case ADD -> .92f;
             case AIRPLAY -> .72f;
-            default -> conn != null && !icon.fixed ? (edge < conn.d * .8f ? .74f : .44f) : .53f;
+            default -> conn != null ? (edge < conn.d * .8f ? .74f : .44f) : .53f;
         };
         if (edge <= 0 || alpha == 0) return false;
         float cx = image.getWidth() * .5f, cy = image.getHeight() * .5f;
@@ -294,6 +303,10 @@ final class ControlCenter {
                 }
             }
         }
+        if (groupIcon) {
+            ConnectionFace.icon(canvas, symbol, cx, cy, edge * ratio, alpha);
+            return true;
+        }
         android.graphics.ColorFilter previous = paint.getColorFilter();
         try {
             paint.setColorFilter(symbol == ControlSymbol.BATTERY && icon.state == 2 ? null : filter);
@@ -301,37 +314,6 @@ final class ControlCenter {
                     edge * ratio, (color & 0xffffff) | alpha << 24, icon.state == 2);
         } finally { paint.setColorFilter(previous); }
         return true;
-    }
-
-    private static ControlSymbol playState(ImageView image) {
-        CharSequence label = image.getContentDescription();
-        if (label == null) return null;
-        String text = label.toString().toLowerCase(java.util.Locale.ROOT);
-        if (text.contains("暂停") || text.contains("暫停") || text.contains("pause")) return ControlSymbol.PAUSE;
-        if (text.equals("播放") || text.equals("play") || text.equals("继续播放") || text.equals("resume"))
-            return ControlSymbol.PLAY;
-        return null;
-    }
-
-    private static void markMedia(ViewGroup grid) {
-        // IDs in the music plugin are resolved from the actual view Resources.
-        View media = child(grid, "mix_music_container");
-        if (media != null) markMediaChildren(media);
-    }
-
-    private static void markMediaChildren(View view) {
-        if (view instanceof ImageView image) {
-            if (named(view, "ib_prev_song")) markIcon(image, ControlSymbol.PREVIOUS);
-            else if (named(view, "ib_play_pause")) markIcon(image, ControlSymbol.PLAY);
-            else if (named(view, "ib_next_song")) markIcon(image, ControlSymbol.NEXT);
-            else if (named(view, "iv_right_icon")) markIcon(image, ControlSymbol.AIRPLAY);
-        } else if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) markMediaChildren(group.getChildAt(i));
-        }
-    }
-
-    private static void markIcon(ImageView image, ControlSymbol symbol) {
-        if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true, Color.WHITE, false)); image.invalidate(); }
     }
 
     static final class ConnectionCard {
@@ -354,7 +336,7 @@ final class ControlCenter {
         private final android.graphics.Matrix wifiMap = new android.graphics.Matrix();
         private final float[] wifiCenter = new float[2];
 
-        private static ImageView background(View tile) {
+        static ImageView background(View tile) {
             if (tile == null) return null;
             try {
                 Object bg = XposedHelpers.getObjectField(tile, "mBg");
@@ -363,12 +345,13 @@ final class ControlCenter {
             return null;
         }
 
-        private record Base(ConnectionCard owner, View tile) { }
+        private record Base(ConnectionCard owner, View tile, ControlSymbol symbol) { }
 
-        private void register(View tile) {
+        private void register(int index) {
+            View tile = source(index);
             ImageView image = background(tile);
             if (image == null || image.getTag(GROUP_BG) instanceof Base) return;
-            image.setTag(GROUP_BG, new Base(this, tile));
+            image.setTag(GROUP_BG, new Base(this, tile, ConnectionFace.GROUP[index]));
             image.invalidate();
         }
 
@@ -383,16 +366,15 @@ final class ControlCenter {
         static boolean drawBase(ImageView image, Canvas canvas, Object tag) {
             if (!(tag instanceof Base base) || !base.owner.arranged) return false;
             int state = state(base.tile);
-            if (state != 0 && state != 1) return false;
+            if (state < 0 || state > 2) return false;
             int w = image.getWidth(), h = image.getHeight();
             if (w <= 0 || h <= 0) return false;
-            base.owner.drawOff(canvas, w * .5f, h * .5f, Math.min(w,h));
+            ConnectionFace.background(canvas, base.owner.off, w * .5f, h * .5f, Math.min(w,h), base.symbol, state == 2);
             return true;
         }
 
         void drawOff(Canvas c, float x, float y, float side) {
-            off.setColor(ConnectionFace.OFF);
-            c.drawCircle(x,y,side/2,off);
+            ConnectionFace.background(c, off, x, y, side, ControlSymbol.MORE, false);
         }
 
         View source(int i) {
@@ -430,7 +412,7 @@ final class ControlCenter {
             }
             if (!arranged) {
                 wifiBase = background(wifiTile);
-                for (int i = 0; i <= 5; i++) register(source(i));
+                for (int i = 0; i <= 5; i++) register(i);
             }
             int left = positions.left(), right = positions.right(), lower = positions.lower(), upper = positions.upper();
             var open = ConnectionGeometry.expanded(w, root.getHeight());
@@ -547,7 +529,7 @@ final class ControlCenter {
             for (int i = 0; i < SPECS.length; i++) {
                 try {
                     extras[i] = addNativeButton(SPECS[i]);
-                    if (extras[i] != null) register(extras[i].getChildAt(0));
+                    if (extras[i] != null) register(i == 0 ? 1 : i + 3);
                 }
                 catch (Throwable t) { XposedBridge.log("iQOO ControlCenter: omitted " + SPECS[i] + " ("
                         + t.getClass().getSimpleName() + ")"); }
@@ -634,6 +616,41 @@ final class ControlCenter {
         final IdentityHashMap<View, Float> alphas = new IdentityHashMap<>();
         final IdentityHashMap<View, Integer> accessibility = new IdentityHashMap<>();
 
+        private View ringFrame;
+        private android.view.ViewOutlineProvider previousOutline;
+        private boolean previousClip;
+        private final android.view.ViewOutlineProvider split = new android.view.ViewOutlineProvider() {
+            final Path circles = new Path();
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                float r = view.getHeight() / 2f;
+                if (r <= 0 || android.os.Build.VERSION.SDK_INT < 33) return;
+                circles.rewind();
+                circles.addCircle(r,r,r,Path.Direction.CW);
+                circles.addCircle(view.getWidth()-r,r,r,Path.Direction.CW);
+                outline.setPath(circles);
+            }
+        };
+
+        void splitRing(View frame, ImageView backdrop) {
+            if (android.os.Build.VERSION.SDK_INT < 33) { quiet(backdrop); return; }
+            if (ringFrame != frame) {
+                restoreRing();
+                ringFrame = frame;
+                previousOutline = frame.getOutlineProvider();
+                previousClip = frame.getClipToOutline();
+            }
+            if (frame.getOutlineProvider() != split) frame.setOutlineProvider(split);
+            if (!frame.getClipToOutline()) frame.setClipToOutline(true);
+        }
+
+        private void restoreRing() {
+            if (ringFrame != null && ringFrame.getOutlineProvider() == split) {
+                ringFrame.setOutlineProvider(previousOutline);
+                ringFrame.setClipToOutline(previousClip);
+            }
+            ringFrame = null;
+        }
+
         boolean empty() {
             return original.isEmpty() && offsets.isEmpty() && scales.isEmpty() && alphas.isEmpty() && accessibility.isEmpty();
         }
@@ -680,6 +697,7 @@ final class ControlCenter {
         }
 
         void restore() {
+            restoreRing();
             original.forEach((view, rect) -> {
                 Rect last = written.get(view);
                 if (matches(last, view))
@@ -703,13 +721,6 @@ final class ControlCenter {
         }
     }
 
-    static boolean isRingTile(View tile) {
-        for (View v=tile; v!=null; v=v.getParent() instanceof View p ? p : null) {
-            if (RING_GROUP.equals(v.getClass().getName())) return true;
-        }
-        return false;
-    }
-
     private static void arrangeRing(ViewGroup grid, boolean live) {
         View ring = direct(grid, RING_GROUP);
         if (ring == null) return;
@@ -726,7 +737,7 @@ final class ControlCenter {
             return;
         }
         if (edits == null) { edits = new LayoutEdits(); ring.setTag(RING, edits); }
-        edits.quiet(backdrop);
+        edits.splitRing(frame, backdrop);
         edits.quiet(child(ring, "tile_group_line_1"));
         // OriginOS animates each tile's scale back to 1 on release. Size the
         // containers instead so the visible bounds and hit areas stay aligned.

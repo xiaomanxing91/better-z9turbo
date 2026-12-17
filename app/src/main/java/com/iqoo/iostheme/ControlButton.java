@@ -4,10 +4,10 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.view.View;
+import android.widget.FrameLayout;
 
 /** Local control-centre chrome. Its parent owns placement and input. */
-final class ControlButton extends View {
+final class ControlButton extends FrameLayout {
     private ControlSymbol symbol;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -24,8 +24,10 @@ final class ControlButton extends View {
     void setGroup(ControlCenter.ConnectionCard owner) { group = owner; invalidate(); }
 
     void bindSurface(ControlCenter.ConnectionCard owner) {
-        if (surface == null) surface = new PanelSurface();
+        removeAllViews();
+        surface = new PanelSurface();
         surface.bind(owner, this);
+        if (owner != null) surface.attachEffect(this);
         invalidate();
     }
 
@@ -46,7 +48,13 @@ final class ControlButton extends View {
         if (glyphAlpha != alpha) { glyphAlpha = alpha; invalidate(); }
     }
 
-    @Override protected void onDraw(Canvas c) {
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed,l,t,r,b);
+        if (surface != null) surface.resize(Math.min(getWidth(), getHeight()) / 2f);
+    }
+
+    @Override protected void dispatchDraw(Canvas c) {
+        super.dispatchDraw(c);
         float cx = getWidth() * .5f, cy = getHeight() * .5f;
         float side = Math.min(getWidth(), getHeight());
         if (surface != null) surface.draw(c, paint, getWidth(), getHeight(), side * .5f);

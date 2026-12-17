@@ -7,8 +7,7 @@ import android.widget.*;
 import de.robv.android.xposed.XposedHelpers;
 
 final class CustomControls extends FrameLayout {
-    private static final ControlSymbol[] GROUP = {ControlSymbol.AIRPLANE, ControlSymbol.SHARE, ControlSymbol.WIFI,
-            ControlSymbol.CELLULAR, ControlSymbol.BLUETOOTH, ControlSymbol.HOTSPOT, ControlSymbol.MORE};
+    private int connectionDiameter;
     private final ControlLayout layout;
     private int rows, unavailable;
     private boolean connectionStyle;
@@ -18,6 +17,7 @@ final class CustomControls extends FrameLayout {
             if (!isAttachedToWindow() || !isShown() || getWindowVisibility() != VISIBLE) return;
             for (int i=0; i<getChildCount(); i++) {
                 if (getChildAt(i) instanceof Tile tile) tile.sampleState();
+                else if (getChildAt(i) instanceof NativeMedia media) media.invalidate();
             }
             postDelayed(this, 300);
         }
@@ -54,10 +54,6 @@ final class CustomControls extends FrameLayout {
         }
     }
     boolean hasUnavailable() { return unavailable > 0; }
-    MusicPage musicCard() {
-        for (int i=0;i<getChildCount();i++) if (getChildAt(i) instanceof MusicPage card) return card;
-        return null;
-    }
     int rows() { return rows; }
     CustomControls(android.content.Context context, ControlLayout layout) {
         super(context); this.layout=layout;
@@ -79,7 +75,7 @@ final class CustomControls extends FrameLayout {
             if (source==null && card!=null && !s.slider() && !s.connection()
                     && !s.id().equals("music") && !s.id().equals("vpn")) source=card.layoutSource(s.id());
             if(s.id().equals("music")&&media!=null){
-                bound++; MusicPage music=new MusicPage(getContext());music.compact();music.show(media);v=music;
+                bound++; v = new NativeMedia(media);
             }else{
                 if(source==null && !s.connection() && !s.id().equals("vpn")) unavailable++; else bound++;
                 v=new Tile(s,source,card);
@@ -92,6 +88,7 @@ final class CustomControls extends FrameLayout {
     @Override protected void onMeasure(int width, int height) {
         int unit=Math.min(MeasureSpec.getSize(width)/4,MeasureSpec.getSize(height)/Math.max(1,rows));
         int gap=Math.max(1,unit/14);
+        connectionDiameter = Math.round((unit - 2 * gap) * .58f);
         for(int i=0;i<getChildCount();i++) {
             var s=layout.items.get(i);var p=(FrameLayout.LayoutParams)getChildAt(i).getLayoutParams();
             p.width=Math.max(0,s.w()*unit-2*gap);p.height=Math.max(0,s.h()*unit-2*gap);
@@ -113,8 +110,8 @@ final class CustomControls extends FrameLayout {
         private String detail = "";
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
         Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card){super(CustomControls.this.getContext());source=v;slot=s;
-            if (connectionStyle && android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
-            if((connectionStyle || s.connection()) && card!=null) attachMaterial(card);
+            if (android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
+            if (!s.slider()) attachMaterial(card);
             sampleState();
             setContentDescription(name());setFocusable(true);if (s.connection()) {
                 setOnClickListener(w->{if(openConnections!=null)openConnections.run();});
@@ -141,12 +138,20 @@ final class CustomControls extends FrameLayout {
             connections = card;
             surface = new PanelSurface();
             surface.bind(card, this);
-            if (connectionStyle) surface.attachEffect(this);
+            if (connectionStyle || slot.connection() || source == null) surface.attachEffect(this);
+        }
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (surface != null) {
+                surface.readMaterial();
+                requestLayout();
+            }
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
             super.onLayout(changed,l,t,r,b);
-            if (connectionStyle && surface != null) surface.resize(getHeight()*(slot.square()?.17f:.5f));
+            if (surface != null) surface.resize(cardRadius(getHeight()));
         }
+        private float cardRadius(float height) { return height * (slot.square() || slot.connection() ? .24f : .5f); }
         @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
             super.onConfigurationChanged(config);
             if (surface != null) surface.readMaterial();
@@ -213,9 +218,18 @@ final class CustomControls extends FrameLayout {
             if(source!=null&&slot.slider()&&source.getWidth()>0&&source.getHeight()>0){int save=c.save();c.scale(w/source.getWidth(),h/source.getHeight());source.draw(c);c.restoreToCount(save);return;}
             if(slot.connection()) { drawConnectionGroup(c,w,h); return; }
             boolean on=state==2;
-            if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}int ink=on&&!slot.id().equals("vibrate_mode")&&!slot.id().equals("silent_mode")?0xff17171a:0xfff7f7fa;
-            p.setStyle(Paint.Style.FILL);p.setColor(ink==0xff17171a ? 0xfff5f5f7 : 0x664f4f55);c.drawRoundRect(0,0,w,h,u/2,u/2,p);
-            ControlSymbol glyph=switch(slot.id()){case "music"->ControlSymbol.MUSIC;case "brightness"->ControlSymbol.SUN;case "volume"->ControlSymbol.SPEAKER;default->ControlSymbol.forSpec(slot.id());};if(glyph!=null)glyph.paint(c,p,path,slot.w()==1?w/2:u/2,h/2,u*.46f,on?switch(slot.id()){case "wifi","bluetooth"->0xff3696ea;case "cellular"->0xff46b85e;case "offline"->0xffff8b37;default->ink;}:ink,on);
+            if(connectionStyle){drawConnection(c,w,h,on,state,detail);return;}
+            boolean nativeTile = drawNativeBackground(c, w, h);
+            if (!nativeTile) drawCardBase(c,w,h,h*.5f);
+            int ink = nativeTile ? ControlCenter.tileInk(source, on) : Color.WHITE;
+            ControlSymbol glyph = ControlSymbol.forSpec(slot.id());
+            if (glyph != null) {
+                float cx = slot.w()==1 ? w/2 : u/2;
+                if (nativeTile && ControlCenter.connectionBackground(source)) {
+                    ink = Color.WHITE;
+                    ConnectionFace.icon(c, glyph, cx, h/2, u*.46f, 255);
+                } else glyph.paint(c,p,path,cx,h/2,u*.46f,ink,on);
+            }
             if(glyph==null) {
                 View icon=source==null?null:source.findViewById(android.R.id.icon);
                 float cx=slot.w()==1?w/2:u/2;
@@ -234,24 +248,49 @@ final class CustomControls extends FrameLayout {
             }
             if(slot.w()>1){float x=u*.87f;p.setStyle(Paint.Style.FILL);p.setColor(ink);p.setTextSize(u*.18f);String name=ControlLayout.names.get(slot.id());c.drawText(name,x,h*.46f,p);p.setAlpha(161);p.setTextSize(u*.16f);if(detail.trim().isEmpty()&&state!=0)detail=on?"打开":"关闭";c.drawText(TextUtils.ellipsize(detail,new android.text.TextPaint(p),Math.max(0,w-x-u*.14f),TextUtils.TruncateAt.END).toString(),x,h*.68f,p);}
         }
+        private boolean drawNativeBackground(Canvas c, float w, float h) {
+            ImageView bg = ControlCenter.ConnectionCard.background(source);
+            if (bg == null || bg.getWidth() <= 0 || bg.getHeight() <= 0) return false;
+            int save = c.save();
+            try {
+                if (slot.w() == 1) {
+                    c.scale(w/bg.getWidth(), h/bg.getHeight());
+                    bg.draw(c);
+                } else {
+                    // Extend the middle of the system surface without stretching its end caps.
+                    float sx = h/bg.getWidth(), sy = h/bg.getHeight(), half = h/2;
+                    for (int i=0; i<3; i++) {
+                        int part = c.save();
+                        float from = i==0 ? 0 : i==1 ? half : w-half;
+                        float to = i==0 ? half : i==1 ? w-half : w;
+                        c.clipRect(from,0,to,h);
+                        if (i==1) {
+                            c.translate(half,0); c.scale(w-h,sy); c.translate(.5f-bg.getWidth()/2f,0);
+                        } else { c.translate(i==0 ? 0 : w-h,0); c.scale(sx,sy); }
+                        bg.draw(c);
+                        c.restoreToCount(part);
+                    }
+                }
+                return true;
+            } finally { c.restoreToCount(save); }
+        }
         private void drawConnectionGroup(Canvas c,float w,float h){
             float unit=Math.min(w,h);
-            drawCardBase(c,w,h,unit*.24f);
-            for(int i=0;i<GROUP.length;i++) {
+            drawCardBase(c,w,h,cardRadius(h));
+            for(int i=0;i<ConnectionFace.GROUP.length;i++) {
                 float x=w*(i<3 ? (i==1?.73f:.27f) : ((i-3)%2==0?.63f:.83f));
                 float y=h*(i<3 ? (i==2?.73f:.27f) : (i<5?.63f:.83f));
                 float side=unit*(i<3?.36f:.164f);
                 boolean on=(state & (1 << i))!=0;
-                ConnectionFace.draw(c,p,path,x,y,side,GROUP[i],on,i<3?.46f:.55f);
+                ConnectionFace.draw(c,p,x,y,side,ConnectionFace.GROUP[i],on,i<3?.46f:.55f);
             }
         }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
             boolean square=slot.square();float u=square?h*.5f:h;
-            float radius=square?u*.34f:h*.5f;
-            drawCardBase(c,w,h,radius);
-            float cx=u*.53f,cy=square?u*.49f:h*.5f;
+            drawCardBase(c,w,h,cardRadius(h));
+            float cx=connectionDiameter*.92f,cy=square?cx:h*.5f;
             ControlSymbol glyph = ControlSymbol.forSpec(slot.id());
-            if (glyph != null) ConnectionFace.draw(c,p,path,cx,cy,u*.58f,glyph,on,.55f);
+            if (glyph != null) ConnectionFace.draw(c,p,cx,cy,connectionDiameter,glyph,on,.55f);
             float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
             p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
             c.drawText(name(),x,y,p);

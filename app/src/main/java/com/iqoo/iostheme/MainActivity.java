@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v37     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v38     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         Button editLayout = new Button(this);
         editLayout.setText("自定义控制中心布局");
@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
 
             void circle(Canvas c, int x, int y, int side, ControlSymbol glyph, boolean on) {
                 float r = side / 2f;
-                ConnectionFace.draw(c,paint,path,x+r,y+r,side,glyph,on,side>150?.44f:.55f);
+                ConnectionFace.draw(c,paint,x+r,y+r,side,glyph,on,side>150?.44f:.55f);
             }
         };
         preview.setContentDescription("连接卡和八个快捷键的静态示例");

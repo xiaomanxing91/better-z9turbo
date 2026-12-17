@@ -20,7 +20,8 @@ final class ControlHeader {
     private final CarrierBadge line1, line2;
     private HeaderRows rows;
     private final NativeProperty slide, opacity, fade, placeholder;
-    private final NativeProperty netX, net2X, batteryX, batteryY, statesAlpha, statesX, statesY, statesScaleX, statesScaleY;
+    private final NativeProperty netX, net2X, statesAlpha, statesX, statesY, statesScaleX, statesScaleY;
+    private final BatteryFlight flight = new BatteryFlight();
     private float percent = 1f;
     float percent() { return percent; }
     private final Row primary, secondary;
@@ -91,9 +92,6 @@ final class ControlHeader {
         secondary = new Row(second);
         netX = new NativeProperty(firstNet, NativeProperty.X);
         net2X = new NativeProperty(secondNet, NativeProperty.X);
-        View area = meter != null && meter.getParent() instanceof View v && v.getParent() == first ? v : meter;
-        batteryX = new NativeProperty(area, NativeProperty.X);
-        batteryY = new NativeProperty(area, NativeProperty.Y);
         statesAlpha = new NativeProperty(extraIcons, NativeProperty.TRANSITION_ALPHA);
         statesX = new NativeProperty(extras, NativeProperty.X);
         statesY = new NativeProperty(extraIcons, NativeProperty.Y);
@@ -188,25 +186,20 @@ final class ControlHeader {
         });
     }
 
-    void follow(float pull, float offset, float alpha) {
+    void follow(float pull, float offset, float alpha, float flightAlpha) {
         if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
-                || !HOST.equals(host.getClass().getName())) return;
+                || !HOST.equals(host.getClass().getName())) { flight.stop(); return; }
         // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
         // both rows on consecutive drag frames; do not add offsets to those values.
         float d = root.getResources().getDisplayMetrics().density;
         float y = rowY();
         float travel = PageMotion.arrive(pull, .10f);
-        float battery = PageMotion.arrive(pull, .035f);
         float rise = Math.max(0, y + first.getHeight() * .5f - 19f * d);
         float arc = PageMotion.signalArc(travel);
         float signalY = -rise * (1f - travel);
         slide.apply(offset + signalY);
         netX.apply(23f*d*arc);
         net2X.apply(23f*d*arc);
-        // The home meter ends 20dp inside the screen on the stock 360dp panel.
-        float dx = Math.max(0f, (root.getResources().getDisplayMetrics().widthPixels - root.getWidth()) * .5f - 20f*d);
-        batteryX.apply(dx * (1f - battery));
-        batteryY.apply(-rise * (1f - battery) - signalY);
         setPercent(PageMotion.pop(pull, .24f));
         float state = PageMotion.pop(pull, .34f);
         float scale = .68f + .32f * state;
@@ -218,6 +211,7 @@ final class ControlHeader {
         fade.apply(alpha);
         primary.place(y);
         secondary.place(y);
+        flight.follow(batteryIcon, pull, signalY, percent, flightAlpha);
         placeholder.apply(0f);
     }
 
@@ -228,6 +222,7 @@ final class ControlHeader {
     }
 
     void suppressClosingFrame() {
+        flight.stop();
         fade.apply(0f);
         placeholder.apply(0f);
     }
@@ -235,7 +230,7 @@ final class ControlHeader {
     void restore() {
         slide.restore(); opacity.restore(); fade.restore(); placeholder.restore();
         primary.restore(); secondary.restore();
-        netX.restore(); net2X.restore(); batteryX.restore(); batteryY.restore();
+        netX.restore(); net2X.restore(); flight.stop();
         statesAlpha.restore(); statesX.restore(); statesY.restore();
         statesScaleX.restore(); statesScaleY.restore(); setPercent(1f);
     }
