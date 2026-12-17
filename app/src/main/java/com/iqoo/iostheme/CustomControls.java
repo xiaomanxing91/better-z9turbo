@@ -7,6 +7,8 @@ import android.widget.*;
 import de.robv.android.xposed.XposedHelpers;
 
 final class CustomControls extends FrameLayout {
+    private static final ControlSymbol[] GROUP = {ControlSymbol.AIRPLANE, ControlSymbol.SHARE, ControlSymbol.WIFI,
+            ControlSymbol.CELLULAR, ControlSymbol.BLUETOOTH, ControlSymbol.HOTSPOT, ControlSymbol.MORE};
     private final ControlLayout layout;
     private int rows, unavailable;
     private boolean connectionStyle;
@@ -31,7 +33,19 @@ final class CustomControls extends FrameLayout {
         super.onDetachedFromWindow();
     }
     Runnable openConnections;
-    void styleConnections() { connectionStyle=true; }
+    private float lastPull;
+    void styleConnections() {
+        connectionStyle=true;
+        setClipChildren(false);
+        if (android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
+    }
+    void pullRows(float pull) {
+        if (pull == lastPull) return;
+        lastPull = pull;
+        for (int i=0; i<getChildCount(); i++) {
+            getChildAt(i).setTranslationY(PageMotion.rowPull(pull, layout.items.get(i).y(), rows));
+        }
+    }
     boolean hasUnavailable() { return unavailable > 0; }
     MusicPage musicCard() {
         for (int i=0;i<getChildCount();i++) if (getChildAt(i) instanceof MusicPage card) return card;
@@ -85,11 +99,10 @@ final class CustomControls extends FrameLayout {
             if(t!=null&&view instanceof View v){String id=String.valueOf(XposedHelpers.callMethod(t,"getTileSpec"));out.put(switch(id){case "light_seek_bar"->"brightness";case "volume_seek_bar"->"volume";default->id;},v);}}
     }
     private final class Tile extends FrameLayout {
-        private android.graphics.drawable.Drawable cardBase, originalIcon;
+        private android.graphics.drawable.Drawable originalIcon;
         private int state = -1;
         private String detail = "";
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        private int cardTint = 0x40ebebeb;
         Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card){super(CustomControls.this.getContext());source=v;slot=s;
             if((connectionStyle || s.connection()) && card!=null) attachMaterial(card);
             sampleState();
@@ -112,59 +125,30 @@ final class CustomControls extends FrameLayout {
             setOnLongClickListener(w->source.performLongClick());
         }
 
-        private View sample;
-        private final Path outline = new Path();
+        private PanelSurface surface;
+        private ControlCenter.ConnectionCard connections;
         private void attachMaterial(ControlCenter.ConnectionCard card) {
-            sample = card.root.getParent() instanceof View parent ? parent : card.card;
-            readMaterial();
+            connections = card;
+            surface = new PanelSurface();
+            surface.bind(card, this);
+            if (connectionStyle) surface.attachEffect(this);
         }
-
-        // Keep the panel's real blur. Copy only the native card surface, never
-        // start seven independent blur animations on the same background.
-        private void readMaterial() {
-            if (sample == null) return;
-            var res = sample.getResources();
-            cardBase = null;
-            try {
-                int id = res.getIdentifier("vivo_qs_tile_color_disabled", "color", "com.vivo.systemuiplugin");
-                if (id != 0) cardTint = res.getColor(id, sample.getContext().getTheme());
-                var bg = sample.getBackground();
-                if (sample instanceof ViewGroup host && host.getChildCount() > 0
-                        && host.getChildAt(0) instanceof ImageView layer) {
-                    if (layer.getDrawable() != null) bg = layer.getDrawable();
-                    else if (layer.getBackground() != null) bg = layer.getBackground();
-                }
-                if (bg instanceof android.graphics.drawable.ColorDrawable tint) {
-                    if (Color.alpha(tint.getColor()) > 0) cardTint = tint.getColor();
-                } else if (bg != null && bg.getConstantState() != null && bg.getAlpha() != 0) {
-                    cardBase = bg.getConstantState().newDrawable(res, sample.getContext().getTheme()).mutate();
-                    cardBase.setAlpha(bg.getAlpha());
-                    cardBase.setBounds(0, 0, getWidth(), getHeight());
-                }
-            } catch (RuntimeException | LinkageError ignored) { cardBase = null; }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+            super.onLayout(changed,l,t,r,b);
+            if (connectionStyle && surface != null) surface.resize(getHeight()*(slot.square()?.17f:.5f));
         }
-
         @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
             super.onConfigurationChanged(config);
-            readMaterial();
+            if (surface != null) surface.readMaterial();
+            requestLayout();
             invalidate();
         }
-        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
-            super.onSizeChanged(w,h,oldW,oldH);
-            if (cardBase != null) cardBase.setBounds(0,0,w,h);
-        }
         private void drawCardBase(Canvas c,float w,float h,float radius) {
-            p.setStyle(Paint.Style.FILL);
-            if (cardBase != null) {
-                outline.rewind();
-                outline.addRoundRect(0,0,w,h,radius,radius,Path.Direction.CW);
-                int save = c.save();
-                try { c.clipPath(outline); cardBase.draw(c); }
-                finally { c.restoreToCount(save); }
-            } else {
-                p.setColor(cardTint);
-                c.drawRoundRect(0,0,w,h,radius,radius,p);
+            if (surface == null) {
+                surface = new PanelSurface();
+                surface.bind(null, this);
             }
+            surface.draw(c,p,w,h,radius);
         }
         String name(){return slot.id().equals("vpn")?"VPN":ControlLayout.names.get(slot.id());}
         @Override public boolean onTouchEvent(MotionEvent e){if(source==null||!slot.slider())return super.onTouchEvent(e);
@@ -172,6 +156,13 @@ final class CustomControls extends FrameLayout {
         private void sampleState() {
             if (slot.slider()) { invalidate(); return; }
             int next = 0;
+            if (slot.connection()) {
+                if (connections != null) for (int i=0; i<6; i++) {
+                    if (ControlCenter.ConnectionCard.state(connections.source(i)) == 2) next |= 1 << i;
+                }
+                if (next != state) { state = next; invalidate(); }
+                return;
+            }
             String label = source == null ? "不可用" : "";
             try {
                 if (slot.id().equals("vpn")) {
@@ -236,11 +227,22 @@ final class CustomControls extends FrameLayout {
         private void drawConnectionGroup(Canvas c,float w,float h){
             float unit=Math.min(w,h);
             drawCardBase(c,w,h,unit*.24f);
-            ControlSymbol[] symbols={ControlSymbol.AIRPLANE,ControlSymbol.SHARE,ControlSymbol.WIFI,ControlSymbol.MORE};
-            for(int i=0;i<symbols.length;i++) {
-                float x=w*(i%2==0?.27f:.73f),y=h*(i<2?.27f:.73f);
-                p.setStyle(Paint.Style.FILL);p.setColor(0xc976808e);c.drawCircle(x,y,unit*.18f,p);
-                symbols[i].paint(c,p,path,x,y,unit*.20f,Color.WHITE,false);
+            for(int i=0;i<GROUP.length;i++) {
+                float x=w*(i<3 ? (i==1?.73f:.27f) : ((i-3)%2==0?.63f:.83f));
+                float y=h*(i<3 ? (i==2?.73f:.27f) : (i<5?.63f:.83f));
+                float side=unit*(i<3?.36f:.164f);
+                boolean on=(state & (1 << i))!=0;
+                if (!on && connections!=null) connections.drawOff(c,x,y,side);
+                else {
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(!on ? 0x40ededed : switch(i) {
+                        case 0 -> 0xffff9336;
+                        case 3,5 -> 0xff35b966;
+                        default -> 0xff2984f7;
+                    });
+                    c.drawCircle(x,y,side/2,p);
+                }
+                GROUP[i].paint(c,p,path,x,y,side*.55f,Color.WHITE,on);
             }
         }
         private void drawConnection(Canvas c,float w,float h,boolean on,int state,String detail){
@@ -248,15 +250,14 @@ final class CustomControls extends FrameLayout {
             float radius=square?u*.34f:h*.5f;
             drawCardBase(c,w,h,radius);
             float cx=u*.53f,cy=square?u*.49f:h*.5f;
-            p.setColor(on?0xffedf1f7:0xc976808e);
-            c.drawCircle(cx,cy,u*.29f,p);
+            if (!on && connections != null) connections.drawOff(c,cx,cy,u*.58f);
+            else {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(on ? Color.WHITE : 0x40ededed);
+                c.drawCircle(cx,cy,u*.29f,p);
+            }
             ControlSymbol glyph=ControlSymbol.forSpec(slot.id());
-            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,on?switch(slot.id()){
-                case "wifi","bluetooth","vivo_share"->0xff1256a5;
-                case "cellular","hotspot"->0xff196b3b;
-                case "offline"->0xffa64315;
-                default->0xff365696;
-            }:state==0?0xffeff1f5:Color.WHITE,on);
+            if(glyph!=null)glyph.paint(c,p,path,cx,cy,u*.34f,on ? Color.BLACK : Color.WHITE,on);
             float x=square?u*.23f:u*.96f,y=square?h-u*.48f:h*.46f;
             p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif-medium",0));p.setColor(Color.WHITE);p.setTextSize(u*.2f);
             c.drawText(name(),x,y,p);

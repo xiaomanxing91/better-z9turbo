@@ -11,7 +11,8 @@ final class ControlButton extends View {
     private ControlSymbol symbol;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private boolean circle;
+    private PanelSurface surface;
+    private ControlCenter.ConnectionCard group;
     private int glyphAlpha = 255;
 
     ControlButton(Context context, ControlSymbol symbol) {
@@ -20,7 +21,19 @@ final class ControlButton extends View {
         if (android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
     }
 
-    void setCircle(boolean value) { circle = value; invalidate(); }
+    void setGroup(ControlCenter.ConnectionCard owner) { group = owner; invalidate(); }
+
+    void bindSurface(ControlCenter.ConnectionCard owner) {
+        if (surface == null) surface = new PanelSurface();
+        surface.bind(owner, this);
+        invalidate();
+    }
+
+    @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (surface != null) surface.readMaterial();
+        invalidate();
+    }
 
     void setSymbol(ControlSymbol value) {
         if (symbol != value) { symbol = value; invalidate(); }
@@ -36,13 +49,11 @@ final class ControlButton extends View {
     @Override protected void onDraw(Canvas c) {
         float cx = getWidth() * .5f, cy = getHeight() * .5f;
         float side = Math.min(getWidth(), getHeight());
-        if (circle) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x465f5f64);
-            c.drawCircle(cx, cy, side * .5f, paint);
-        }
+        if (surface != null) surface.draw(c, paint, getWidth(), getHeight(), side * .5f);
+        if (group != null) group.drawOff(c, cx, cy, side);
         float ratio = switch (symbol) {
-            case ADD, POWER -> .41f;
+            case ADD -> .55f;
+            case POWER -> .48f;
             case HEART, MUSIC -> .48f;
             case ANTENNA -> .52f;
             case PLAY, PAUSE, PREVIOUS, NEXT -> .43f;

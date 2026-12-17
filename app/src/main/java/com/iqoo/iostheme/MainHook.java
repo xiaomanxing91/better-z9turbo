@@ -309,6 +309,13 @@ public final class MainHook implements IXposedHookLoadPackage {
         hook(cl, ImageView.class.getName(), "onDraw", Canvas.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 ImageView icon = (ImageView) p.thisObject;
+                Object base = icon.getTag(ControlCenter.GROUP_BG);
+                if (base != null) {
+                    try {
+                        if (ControlCenter.ConnectionCard.drawBase(icon, (Canvas) p.args[0], base)) p.setResult(null);
+                    } catch (Throwable t) { failed("connection base", t); }
+                    return;
+                }
                 if (icon.getTag(ControlCenter.ICON) != null) {
                     try {
                         if (drawers.get().control((Canvas) p.args[0], icon)) p.setResult(null);
@@ -643,5 +650,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v34] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v35] " + message); }
 }

@@ -12,6 +12,12 @@ final class PageMotion {
         return start + (limit - start) * (float) Math.tanh(.5f * distance / limit);
     }
 
+    // Keep both squares in each row level. The bottom row follows the full pull.
+    static float rowPull(float stretch, int row, int rows) {
+        if (rows <= 1) return stretch;
+        return stretch * (.22f + .78f * clamp(row / (float) (rows - 1)));
+    }
+
     static float ease(float x) {
         x = clamp(x);
         return x * x * (3f - 2f * x);

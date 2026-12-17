@@ -17,6 +17,8 @@ final class ControlHeader {
     private final ViewGroup root, first, second, rightIcons;
     private final View firstNet, secondNet, meter, extras, extraIcons, wireless, privacy;
     private final View sim1, sim2;
+    private final CarrierBadge line1, line2;
+    private HeaderRows rows;
     private final NativeProperty slide, opacity, fade, placeholder;
     private final Row primary, secondary;
     private View batteryIcon;
@@ -86,6 +88,8 @@ final class ControlHeader {
         secondary = new Row(second);
         sim1 = find(root, "mobile_group_1");
         sim2 = find(root, "mobile_group_2");
+        line1 = CarrierBadge.of(sim1, 1);
+        line2 = CarrierBadge.of(sim2, 2);
     }
 
     private void install() {
@@ -189,7 +193,7 @@ final class ControlHeader {
         primary.restore(); secondary.restore();
     }
 
-    private float rowY() { return Math.round(top() * .81f - first.getHeight() * .5f); }
+    private float rowY() { return rows == null ? Math.round(top() * .81f - first.getHeight() * .5f) : rows.anchor(); }
 
     private float top() { return cardTop > 0 ? cardTop : 126f * root.getResources().getDisplayMetrics().density; }
 
@@ -209,27 +213,25 @@ final class ControlHeader {
         float dy = second.getTop() + second.getHeight() * .5f - first.getTop() - first.getHeight() * .5f;
         boolean dual = portrait && second.getVisibility() == View.VISIBLE && secondNet.getVisibility() == View.VISIBLE
                 && secondNet.getWidth() > 0 && dy > 0 && dy < first.getHeight() * 1.6f;
-        boolean secondPrimary = dual && dataSlot == 1 && sim2 != null && sim2.getParent() == secondNet;
-        float spacing = first.getHeight() * .93f;
-        float upper = dual ? -spacing : 0;
+        dual &= sim1 != null && sim2 != null && sim1.getVisibility() == View.VISIBLE && sim2.getVisibility() == View.VISIBLE;
+        boolean secondPrimary = dual && dataSlot == 1 && sim2.getParent() == secondNet;
+        boolean hasExtras = portrait && extraIcons != null && extras != null && second.getVisibility() == View.VISIBLE
+                && extras.getVisibility() == View.VISIBLE && extraIcons.getVisibility() == View.VISIBLE && extraIcons.getWidth() > 0;
+        rows = HeaderRows.place(dual || hasExtras, secondPrimary, dy, first.getHeight(), top());
+        int limit = Math.max(0, firstNet.getWidth() - Math.round(44 * density));
+        if (line1 != null) line1.update(portrait, dual, dataSlot, limit);
+        if (line2 != null) line2.update(portrait, dual, dataSlot, limit);
         // The first native row owns Wi-Fi and the battery even when SIM 2 carries data.
-        firstNet.setTranslationY(secondPrimary ? upper : 0);
-        secondNet.setTranslationY(dual ? (secondPrimary ? 0 : upper) - dy : 0);
+        firstNet.setTranslationY(rows.firstNet());
+        secondNet.setTranslationY(rows.secondNet());
         if (wireless != null) {
-            wireless.setTranslationY(secondPrimary ? spacing : 0);
+            wireless.setTranslationY(rows.wifi());
             wireless.setTranslationX(secondPrimary && sim1 != null ? sim2.getWidth() - sim1.getWidth() : 0);
         }
         if (extras != null && extraIcons != null) {
-            int occupied = 0;
-            for (int i = 0; i < rightIcons.getChildCount(); ++i) {
-                View icon = rightIcons.getChildAt(i);
-                if (icon.getVisibility() == View.VISIBLE && icon.getWidth() > 0)
-                    occupied += icon.getWidth() + Math.round(3 * density);
-            }
-            float reserve = meter.getWidth() + occupied + 2 * density;
-            boolean fits = reserve + extraIcons.getWidth() <= root.getWidth() * .56f;
-            extras.setTranslationY(portrait ? -dy + (fits ? 0 : -spacing) : 0);
-            extraIcons.setTranslationX(portrait && fits ? -reserve : 0);
+            extras.setTranslationY(hasExtras ? first.getHeight() * .93f - dy : 0);
+            int edge = rightEdge(batteryIcon != null ? batteryIcon : meter) - rightEdge(extraIcons);
+            extraIcons.setTranslationX(hasExtras ? edge : 0);
         }
         if (!portrait || !(root.getParent() instanceof View host) || !HOST.equals(host.getClass().getName())) return;
         try {
@@ -238,6 +240,15 @@ final class ControlHeader {
             if (privacy != null && privacy.getHeight() > 0)
                 XposedHelpers.setFloatField(host, "mPrivacyPaddingTop", top() * .48f - privacy.getTop() - privacy.getHeight() * .5f);
         } catch (RuntimeException | LinkageError ignored) { /* Use native endpoints on other builds. */ }
+    }
+
+    private int rightEdge(View view) {
+        int x = view.getWidth();
+        while (view != root && view.getParent() instanceof View parent) {
+            x += view.getLeft();
+            view = parent;
+        }
+        return x;
     }
 
     private static final class Row {

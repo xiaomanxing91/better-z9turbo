@@ -35,6 +35,8 @@ final class ControlCenter {
     static final String EDITOR = QS + "qs.customize.VivoSuperQSCustomizer";
     private static final String SLASH = PLUGIN + ".android.systemui.qs.tileimpl.SlashImageView";
     static final String TILE = BASE + "qs.tileimpl.VivoSuperQSTileViewImpl";
+    private static final String TILE_BG = BASE + "qs.tileimpl.VivoSuperQSTileBg";
+    static final int GROUP_BG = 0x1f00a037;
     private static final String CONNECT_GROUP = QS + "view.VivoSuperQSConnectGroupViewImpl";
     private static final String RING_GROUP = QS + "view.VivoSuperQSRingVibrateViewImpl";
     private static final String FIXED = QS + "VivoSuperQSFixTileLayout";
@@ -342,6 +344,84 @@ final class ControlCenter {
         boolean expanded;
         boolean extrasScheduled, arranged, failed;
         int d;
+        private final Paint off = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private ImageView planeBase;
+        private int offConfig;
+
+        private static ImageView background(View tile) {
+            if (tile == null) return null;
+            try {
+                Object bg = XposedHelpers.getObjectField(tile, "mBg");
+                if (bg instanceof ImageView image && TILE_BG.equals(image.getClass().getName())) return image;
+            } catch (RuntimeException | LinkageError ignored) { }
+            return null;
+        }
+
+        private record Base(ConnectionCard owner, View tile) { }
+
+        private void register(View tile) {
+            ImageView image = background(tile);
+            if (image == null || image == planeBase || image.getTag(GROUP_BG) instanceof Base) return;
+            image.setTag(GROUP_BG, new Base(this, tile));
+            image.invalidate();
+        }
+
+        static int state(View tile) {
+            if (tile != null) try {
+                Object state = XposedHelpers.getObjectField(tile, "mQSTileState");
+                if (state != null) return XposedHelpers.getIntField(state, "state");
+            } catch (RuntimeException | LinkageError ignored) { }
+            return -1;
+        }
+
+        static boolean drawBase(ImageView image, Canvas canvas, Object tag) {
+            if (!(tag instanceof Base base) || !base.owner.arranged || image == base.owner.planeBase) return false;
+            int state = state(base.tile);
+            if (state != 0 && state != 1) return false;
+            int w = image.getWidth(), h = image.getHeight();
+            if (w <= 0 || h <= 0) return false;
+            base.owner.drawOff(canvas, w * .5f, h * .5f, Math.min(w,h));
+            return true;
+        }
+
+        // Only the image layer is shared. Never copy the plane glyph, touch
+        // target, or enabled tint to a different control.
+        void drawOff(Canvas c, float x, float y, float side) {
+            ImageView src = planeBase;
+            if (src != null && src.getWidth() > 0 && src.getHeight() > 0 && src.getDrawable() != null
+                    && src.getParent() != null && state(plane.getChildAt(0)) == 1) {
+                int save = c.save();
+                try {
+                    c.translate(x - side/2, y - side/2);
+                    c.scale(side/src.getWidth(), side/src.getHeight());
+                    src.draw(c);
+                } finally { c.restoreToCount(save); }
+            } else {
+                int config = root.getResources().getConfiguration().uiMode;
+                if (offConfig != config || off.getColor() == Color.BLACK) {
+                    offConfig = config;
+                    off.setColor(0x40ededed);
+                    try {
+                        int id = root.getResources().getIdentifier("vivo_qs_tile_inactive_group_inactive_color", "color", PLUGIN);
+                        if (id != 0) off.setColor(root.getContext().getColor(id));
+                    } catch (RuntimeException ignored) { }
+                }
+                c.drawCircle(x,y,side/2,off);
+            }
+        }
+
+        View source(int i) {
+            if (i == 2) return wifiTile;
+            ViewGroup host = switch (i) {
+                case 0 -> plane;
+                case 1 -> extras[0];
+                case 3 -> data;
+                case 4 -> extras[1];
+                case 5 -> extras[2];
+                default -> null;
+            };
+            return host == null ? null : host.getChildAt(0);
+        }
 
         ConnectionCard(RelativeLayout root, ViewGroup card, ViewGroup grid) {
             this.root = root;
@@ -362,6 +442,10 @@ final class ControlCenter {
             if (!extrasScheduled) {
                 extrasScheduled = true;
                 root.post(this::addNativeButtons);
+            }
+            if (!arranged) {
+                planeBase = background(source(0));
+                for (int i = 1; i <= 5; i++) register(source(i));
             }
             int left = positions.left(), right = positions.right(), lower = positions.lower(), upper = positions.upper();
             var open = ConnectionGeometry.expanded(w, root.getHeight());
@@ -476,14 +560,17 @@ final class ControlCenter {
                 return;
             }
             for (int i = 0; i < SPECS.length; i++) {
-                try { extras[i] = addNativeButton(SPECS[i]); }
+                try {
+                    extras[i] = addNativeButton(SPECS[i]);
+                    if (extras[i] != null) register(extras[i].getChildAt(0));
+                }
                 catch (Throwable t) { XposedBridge.log("iQOO ControlCenter: omitted " + SPECS[i] + " ("
                         + t.getClass().getSimpleName() + ")"); }
             }
             try {
                 // Added last so touches and long presses can never reach the compact switches.
                 more = new ControlButton(root.getContext(), ControlSymbol.MORE);
-                more.setCircle(true);
+                more.setGroup(this);
                 more.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 more.setVisibility(View.INVISIBLE);
                 bottom.addView(more, new FrameLayout.LayoutParams(1, 1));

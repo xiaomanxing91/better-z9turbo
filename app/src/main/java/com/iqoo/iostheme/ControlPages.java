@@ -256,7 +256,7 @@ final class ControlPages {
                     stretchCandidate = false;
                 }
                 if (stretching) {
-                    setStretch(PageMotion.stretch(dy - chrome.slop, dragBase, chrome.dp(88)));
+                    setStretch(PageMotion.stretch(dy - chrome.slop, dragBase, chrome.pullLimit()));
                     return true;
                 }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
@@ -335,7 +335,11 @@ final class ControlPages {
     private void update(ViewGroup next, boolean live, ControlCenter.ConnectionCard card, View media) {
         View nextMedia = directChildOf(next, media);
         if (page != FAVORITES && (grid != next || connection != card || this.media != nextMedia || !live)) clearPage(true);
-        if (connection != null && connection != card) connection.pages = null;
+        if (connection != card) {
+            if (connection != null) connection.pages = null;
+            chrome.add.bindSurface(card);
+            chrome.power.bindSurface(card);
+        }
         grid = next;
         connection = card;
         if (card != null) card.pages = this;
@@ -867,6 +871,8 @@ final class ControlPages {
             actionSize = dp(38); railSize = dp(34); railStep = dp(48);
             add = button(ControlSymbol.ADD, "编辑控制中心");
             power = button(ControlSymbol.POWER, "长按打开系统电源菜单");
+            add.bindSurface(null);
+            power.bindSurface(null);
             add.setOnClickListener(v -> openEditor());
             power.setOnLongClickListener(v -> { powerMenu(); return true; });
             serviceLabel = new TextView(context);
@@ -1003,6 +1009,12 @@ final class ControlPages {
             motion.start();
         }
 
+        private float pullLimit() {
+            int limit = dp(88);
+            if (page != CONNECTIONS || connectionPage == null) return limit;
+            return Math.max(0f, Math.min(limit, getHeight() - connectionPage.getBottom() - serviceGap - dp(8)));
+        }
+
         private void shiftPage(float gap) {
             serviceGap = gap;
             // Alternate pages belong to Chrome. Only the native scroller has a
@@ -1013,8 +1025,11 @@ final class ControlPages {
                 shiftedPage = next;
             }
             if (next != null) next.setTranslationY(pageY.offset(next.getTranslationY(), gap));
-            View alternate = page == MUSIC ? player : page == CONNECTIONS ? connectionPage : null;
-            if (alternate != null) move(alternate, gap + stretch);
+            if (page == MUSIC && player != null) move(player, gap + stretch);
+            if (page == CONNECTIONS && connectionPage != null) {
+                move(connectionPage, gap);
+                connectionPage.pullRows(Math.min(stretch, pullLimit()));
+            }
         }
 
         private void updateCustom() {
