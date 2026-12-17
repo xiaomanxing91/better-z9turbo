@@ -238,12 +238,18 @@ public final class MainHook implements IXposedHookLoadPackage {
                         p.setResult(null);
                         return;
                     }
-                    if (XposedHelpers.getFloatField(icon, "mIconAppearAmount") < .999f) return;
                     StatusGlyph glyph = glyphOf(icon);
                     if (glyph == null) return;
+                    float appear = XposedHelpers.getFloatField(icon, "mIconAppearAmount");
+                    if (appear <= 0f) return;
                     int color = XposedHelpers.getIntField(icon, "mDecorColor");
                     if (Color.alpha(color) == 0) color = clockTint(root);
-                    drawers.get().glyph((Canvas) p.args[0], icon, glyph, color);
+                    Canvas canvas = (Canvas) p.args[0];
+                    int save = canvas.save();
+                    try {
+                        canvas.scale(appear, appear, icon.getWidth() / 2f, icon.getHeight() / 2f);
+                        drawers.get().glyph(canvas, icon, glyph, color);
+                    } finally { canvas.restoreToCount(save); }
                     p.setResult(null);
                     once(surface(root) + " glyph " + glyph.name());
                 } catch (Throwable t) { failed("status glyph", t); }
@@ -389,14 +395,19 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     static StatusGlyph glyphOf(View icon) {
         Object info = XposedHelpers.callMethod(icon, "getStatusBarIcon");
-        if (info == null || !(XposedHelpers.getObjectField(info, "icon") instanceof Icon res)
-                || res.getType() != Icon.TYPE_RESOURCE || !SYSTEM.equals(res.getResPackage())) return null;
-        return StatusGlyph.forResource(icon.getResources().getResourceEntryName(res.getResId()));
+        if (info == null || XposedHelpers.callMethod(icon, "getNotification") != null) return null;
+        if (XposedHelpers.getObjectField(info, "icon") instanceof Icon res
+                && res.getType() == Icon.TYPE_RESOURCE && SYSTEM.equals(res.getResPackage())) {
+            try {
+                StatusGlyph glyph = StatusGlyph.forResource(icon.getResources().getResourceEntryName(res.getResId()));
+                if (glyph != null) return glyph;
+            } catch (android.content.res.Resources.NotFoundException ignored) {}
+        }
+        return StatusGlyph.forSlot((String) XposedHelpers.callMethod(icon, "getSlot"));
     }
 
     private boolean staleLocation(View icon) {
-        return locationOff && icon.getParent() instanceof View parent && parent.getTag(HomeStatus.BOUND) != null
-                && "location".equals(XposedHelpers.callMethod(icon, "getSlot"));
+        return locationOff && glyphOf(icon) == StatusGlyph.LOCATION && statusBar(icon) != null;
     }
 
     private void refreshLocation(Object controller) {
@@ -623,5 +634,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v32] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v33] " + message); }
 }

@@ -54,7 +54,7 @@ final class ClockFace implements TransformationMethod {
         Drawable[] icons = clock.getCompoundDrawablesRelative();
         if (!(icons[2] == null || icons[2] instanceof StatusGlyph.Indicator)) return false;
         if (icons[2] instanceof StatusGlyph.Indicator current) {
-            if (current.glyph == glyph && current.getBounds().height() == Math.round(clock.getTextSize() * .72f)) return true;
+            if (current.glyph == glyph && current.getBounds().height() == StatusGlyph.Indicator.sizePx(clock)) return true;
         } else {
             if (glyph == null) return true;
         }

@@ -155,7 +155,7 @@ final class ControlCenter {
         return null;
     }
 
-    private record TileIcon(ControlSymbol symbol, int state, boolean fixed, int tint) { }
+    private record TileIcon(ControlSymbol symbol, int state, boolean fixed, int tint, boolean editing) { }
 
     static void refreshAfterEdit(ViewGroup fixed) {
         if (fixed == null || !(fixed.getParent() instanceof ViewGroup parent)) return;
@@ -192,12 +192,18 @@ final class ControlCenter {
     }
 
     static void cacheTileIcon(View owner, ImageView image, Object state) {
-        if (!SLASH.equals(image.getClass().getName()) || !XposedHelpers.getBooleanField(owner, "mIsSuper")
-                || XposedHelpers.getBooleanField(owner, "mIsCustomizer")
-                || XposedHelpers.getBooleanField(owner, "mIsDetailTile")) return;
+        boolean editing = XposedHelpers.getBooleanField(owner, "mIsCustomizer");
+        if (!editing && (!SLASH.equals(image.getClass().getName()) || !XposedHelpers.getBooleanField(owner, "mIsSuper")
+                || XposedHelpers.getBooleanField(owner, "mIsDetailTile"))) {
+            if (image.getTag(ICON) instanceof TileIcon cached && !cached.fixed) image.setTag(ICON, null);
+            return;
+        }
         ControlSymbol symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(owner, "mIconSpec"));
+        if (symbol == null && state != null) try {
+            symbol = ControlSymbol.forSpec((String) XposedHelpers.getObjectField(state, "spec"));
+        } catch (RuntimeException | LinkageError ignored) {}
         TileIcon next = symbol == null || state == null || XposedHelpers.getBooleanField(state, "disabledByPolicy")
-                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false, stateTint(state));
+                ? null : new TileIcon(symbol, XposedHelpers.getIntField(state, "state"), false, stateTint(state), editing);
         if (next == null ? image.getTag(ICON) != null : !next.equals(image.getTag(ICON))) {
             image.setTag(ICON, next);
             image.invalidate();
@@ -217,20 +223,20 @@ final class ControlCenter {
     }
 
     static boolean drawTileIcon(ImageView image, Canvas canvas, Paint paint, Path path) {
-        if (!(image.getTag(ICON) instanceof TileIcon icon) || icon.state == 0 || image.getDrawable() == null)
+        if (!(image.getTag(ICON) instanceof TileIcon icon) || image.getDrawable() == null)
             return false;
         View view = image;
         boolean inGrid = false;
         ConnectionCard conn = null;
         for (int i = 0; i < 18 && view != null; i++) {
             if (view.getTag(CONNECTION) instanceof ConnectionCard panel) conn = panel;
-            if (view.getTag(LIVE) == Boolean.TRUE) {
+            if (view.getTag(LIVE) == Boolean.TRUE || EDITOR.equals(view.getClass().getName())) {
                 inGrid = true;
                 break;
             }
             view = view.getParent() instanceof View parent ? parent : null;
         }
-        if (!inGrid || !portrait(image) || (conn != null && !conn.arranged)) return false;
+        if ((!inGrid && !icon.editing) || !portrait(image) || (conn != null && !conn.arranged)) return false;
         ControlSymbol symbol = icon.symbol;
         if (symbol == ControlSymbol.PLAY) {
             // The player supplies the current button label along with the native drawable.
@@ -243,10 +249,10 @@ final class ControlCenter {
         // use a color filter instead of a tint list.
         android.graphics.ColorFilter filter = image.getColorFilter();
         if (filter == null) filter = image.getDrawable().getColorFilter();
-        if (filter == null && tint == null && !icon.fixed && Color.alpha(icon.tint) == 0) return false;
         int color = filter != null ? Color.WHITE : tint != null ? tint.getColorForState(image.getDrawableState(), tint.getDefaultColor())
-                : icon.fixed ? Color.WHITE : icon.tint;
+                : icon.fixed || Color.alpha(icon.tint) == 0 ? Color.WHITE : icon.tint;
         int alpha = Color.alpha(color) * image.getImageAlpha() / 255;
+        if (icon.state == 0 && !icon.editing) alpha = Math.min(alpha, 110);
         int edge = Math.min(image.getWidth(), image.getHeight());
         float ratio = switch (symbol) {
             case PREVIOUS, NEXT -> .78f;
@@ -307,7 +313,7 @@ final class ControlCenter {
     }
 
     private static void markIcon(ImageView image, ControlSymbol symbol) {
-        if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true, Color.WHITE)); image.invalidate(); }
+        if (image.getTag(ICON) == null) { image.setTag(ICON, new TileIcon(symbol, 1, true, Color.WHITE, false)); image.invalidate(); }
     }
 
     static final class ConnectionCard {

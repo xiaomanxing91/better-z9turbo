@@ -70,7 +70,7 @@ final class HomeStatus {
             for (int i = 0; i < icons.getChildCount(); i++) {
                 View child = icons.getChildAt(i);
                 if ("com.android.systemui.statusbar.StatusBarIconView".equals(child.getClass().getName())
-                        && "location".equals(XposedHelpers.callMethod(child, "getSlot"))) {
+                        && MainHook.glyphOf(child) == StatusGlyph.LOCATION) {
                     selectedNext = child;
                     break;
                 }

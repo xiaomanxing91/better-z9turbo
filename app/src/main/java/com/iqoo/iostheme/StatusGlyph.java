@@ -16,6 +16,28 @@ enum StatusGlyph {
     READ, STUDY, SPORT, MEDITATE, VIBRATE, HEADPHONES, HEADSET, HOTSPOT,
     VPN, CAST, ROTATE, DATA_SAVER, RECORD, PERFORMANCE, SIM_OFF, USB, ETHERNET, TTY;
 
+    static StatusGlyph forSlot(String slot) {
+        if (slot == null) return null;
+        return switch (slot) {
+            case "location", "gps" -> LOCATION;
+            case "zen", "dnd" -> MOON;
+            case "alarm_clock", "alarm" -> ALARM;
+            case "bluetooth" -> BLUETOOTH;
+            case "airplane" -> AIRPLANE;
+            case "hotspot" -> HOTSPOT;
+            case "vpn" -> VPN;
+            case "cast" -> CAST;
+            case "rotate", "rotation_lock" -> ROTATE;
+            case "data_saver" -> DATA_SAVER;
+            case "screen_record" -> RECORD;
+            case "headset" -> HEADPHONES;
+            case "ethernet" -> ETHERNET;
+            case "managed_profile" -> WORK;
+            case "tty" -> TTY;
+            default -> null;
+        };
+    }
+
     static StatusGlyph forResource(String name) {
         return switch (name) {
             case "vivo_stat_sys_airplane_mode", "stat_sys_airplane_mode" -> AIRPLANE;
@@ -46,7 +68,8 @@ enum StatusGlyph {
             case "vivo_ringer_silent_white", "stat_sys_ringer_silent" -> SILENT;
             case "vivo_bluetooth_white", "vivo_bluetooth_connected_white",
                     "vivo_bluetooth_connected_dark", "stat_sys_data_bluetooth_connected" -> BLUETOOTH;
-            case "stat_sys_location", "stat_sys_gps_on" -> LOCATION;
+            case "stat_sys_location", "stat_sys_gps_on", "stat_sys_gps_acquiring",
+                    "vivo_stat_sys_location", "vivo_location_white", "vivo_gps_white" -> LOCATION;
             default -> null;
         };
     }
@@ -259,10 +282,15 @@ enum StatusGlyph {
         final Path path = new Path();
         private int alpha = 255;
 
+        static int sizePx(TextView owner) {
+            // Both the live clock and its shade transition copy use the same icon box.
+            return Math.round(14f * owner.getResources().getDisplayMetrics().density);
+        }
+
         Indicator(TextView owner, StatusGlyph glyph) {
             this.glyph = glyph;
             clock = new WeakReference<>(owner);
-            int size = Math.round(owner.getTextSize() * .72f);
+            int size = sizePx(owner);
             setBounds(0, 0, Math.round(size * 1.25f), size);
         }
 

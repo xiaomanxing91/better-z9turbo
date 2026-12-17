@@ -33,7 +33,7 @@ final class LayoutEditor extends View {
                     case "切换宽度" -> {if(slot!=null&&!slot.slider()&&!slot.connection())grid.accept(grid.layout.move(slot,slot.cell(),slot.id().equals("music")?(slot.w()==4?2:4):(slot.w()==1?2:1)));}
                     case "移除" -> {if(slot!=null&&grid.layout.items.size()>1)grid.layout.items.remove(slot);}
                     case "添加" -> {var ids=ControlLayout.names.keySet().stream().filter(id->grid.layout.find(id)==null).toArray(String[]::new);
-                        if(ids.length>0)new AlertDialog.Builder(a).setTitle("添加控件").setItems(java.util.Arrays.stream(ids).map(ControlLayout.names::get).toArray(String[]::new),(dialog,n)->{
+                        if(ids.length>0)new AlertDialog.Builder(a).setTitle("添加控件").setAdapter(choices(a,ids),(dialog,n)->{
                             if(!grid.layout.add(ids[n],ids[n].equals("music")?4:ids[n].equals("connect_group")?2:1))grid.notice("没有可用位置");grid.invalidate();}).show();}
                 }grid.invalidate();
             });
@@ -42,13 +42,34 @@ final class LayoutEditor extends View {
                 .setNeutralButton("恢复默认",(x,y)->{if(prefs.edit().remove("layout").commit())grid.notice("已恢复默认，重启系统界面后生效");})
                 .setPositiveButton("保存",(x,y)->{if(prefs.edit().putString("layout",grid.layout.encode()).commit())grid.notice("布局已保存，重启系统界面后应用");else grid.notice("保存失败");}).show();
     }
+    private static ListAdapter choices(MainActivity activity, String[] ids) {
+        int edge = Math.round(24 * activity.getResources().getDisplayMetrics().density);
+        return new ArrayAdapter<String>(activity, android.R.layout.simple_list_item_1, ids) {
+            @Override public View getView(int index, View recycled, ViewGroup parent) {
+                TextView row = (TextView) super.getView(index, recycled, parent);
+                String id = ids[index];
+                row.setText(ControlLayout.names.get(id));
+                ControlSymbol symbol = ControlSymbol.forSpec(id);
+                if (symbol != null) {
+                    Bitmap bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+                    symbol.paint(new Canvas(bitmap), new Paint(Paint.ANTI_ALIAS_FLAG), new Path(),
+                            edge*.5f, edge*.5f, edge*.92f, row.getCurrentTextColor(), false);
+                    var icon = new android.graphics.drawable.BitmapDrawable(row.getResources(), bitmap);
+                    icon.setBounds(0, 0, edge, edge);
+                    row.setCompoundDrawablePadding(edge / 2);
+                    row.setCompoundDrawablesRelative(icon, null, null, null);
+                } else row.setCompoundDrawablesRelative(null, null, null, null);
+                return row;
+            }
+        };
+    }
     private void notice(String text){Toast.makeText(getContext(),text,Toast.LENGTH_SHORT).show();}
     private void accept(ControlLayout next){if(next!=null)layout=next;else notice("此处放不下控件");}
     @Override protected void onMeasure(int w,int h){int width=MeasureSpec.getSize(w);setMeasuredDimension(width,width*2);}
     @Override protected void onDraw(Canvas c){float u=getWidth()/4f,g=u*.075f;
         for(var s:(candidate==null?layout:candidate).items){float x=s.x()*u+g,y=s.y()*u+g,w=s.w()*u-2*g,h=s.h()*u-2*g;
             rect.set(x,y,x+w,y+h);paint.setStyle(Paint.Style.FILL);paint.setColor(0xff45454a);float r=Math.min(w,h)*(s.id().equals("music")?.19f:.5f);c.drawRoundRect(rect,r,r,paint);
-            ControlSymbol icon=s.slider()?s.id().equals("brightness")?ControlSymbol.SUN:ControlSymbol.SPEAKER:s.id().equals("music")?ControlSymbol.MUSIC:s.connection()?ControlSymbol.ANTENNA:ControlSymbol.forSpec(s.id());
+            ControlSymbol icon=ControlSymbol.forSpec(s.id());
             if(icon!=null)icon.paint(c,paint,path,x+(s.w()==1?w*.5f:u*.4f),y+h*.5f,u*.43f,Color.WHITE,false);
             if(icon==null){paint.setColor(Color.WHITE); paint.setTextSize(u*.16f); c.drawText(ControlLayout.names.get(s.id()).substring(0,1),x+w*.44f,y+h*.57f,paint);}
             if(s.w()>1){paint.setStyle(Paint.Style.FILL);paint.setColor(Color.WHITE);paint.setTextSize(u*.15f);c.drawText(ControlLayout.names.get(s.id()),x+u*.78f,y+h*.5f+u*.055f,paint);}
