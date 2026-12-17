@@ -51,6 +51,7 @@ final class ControlPages {
     private ControlHeader header;
     private float initialX, initialY, initialAlpha;
     private int pending = -1;
+    private int afterMusic = -1;
     private int page, savedY;
     private boolean eligible, closing = true, outside, outsideTap, showing, opening;
     private boolean exiting;
@@ -148,6 +149,7 @@ final class ControlPages {
         }
         p.closing = !open;
         if (!open) {
+            p.afterMusic = -1;
             p.secondary = false;
             p.pull = 0f;
             p.entrance.reset();
@@ -194,6 +196,7 @@ final class ControlPages {
         if (p == null) return;
         p.edit.changed(editing);
         if (editing) {
+            p.afterMusic = -1;
             p.clearPage(true);
             p.refreshChrome();
             if (p.custom != null) {
@@ -503,6 +506,14 @@ final class ControlPages {
 
     private void changePage(int next) {
         if (page == next) return;
+        // OriginOS still owns the detail for the duration of its close animation.
+        // Creating a connections page now makes the next layout discard it.
+        if (page == MUSIC && music.seen && next == CONNECTIONS) {
+            afterMusic = next;
+            clearPage(true);
+            panel.postInvalidateOnAnimation();
+            return;
+        }
         resetEntryPop();
         resetStretch();
         restoreContent();
@@ -766,6 +777,7 @@ final class ControlPages {
             panel.removeCallbacks(timeout);
             if (rail != null) {
                 rail.setAlpha(PageMotion.railAlpha(pull, exiting, chrome.rail.getAlpha()));
+                placeRail();
                 return;
             }
             if (!(host.getRootView() instanceof ViewGroup root)) return;
@@ -774,9 +786,21 @@ final class ControlPages {
             int w = chrome.railSize, h = w + chrome.railStep * 2;
             measureExact(rail, w, h);
             decor.getOverlay().add(rail);
-            position(rail, root.getWidth() - w, Math.round(root.getHeight() * .48f) - h / 2, w, h);
+            placeRail();
             rail.updateHighlight(MUSIC);
             chrome.rail.setVisibility(View.INVISIBLE);
+        }
+
+        private void placeRail() {
+            // Use the resting layout and service offset, excluding the native
+            // panel's hide animation as it moves out from under the player.
+            int left = chrome.rail.getLeft(), top = chrome.rail.getTop() + Math.round(chrome.serviceGap);
+            for (View v = chrome; v != decor && v.getParent() instanceof View parent; ) {
+                left += v.getLeft() - parent.getScrollX();
+                top += v.getTop() - parent.getScrollY();
+                v = parent;
+            }
+            position(rail, left, top, rail.getMeasuredWidth(),rail.getMeasuredHeight());
         }
 
         boolean touch(MotionEvent e) {
@@ -789,6 +813,7 @@ final class ControlPages {
                 blank = !tracking && card != null && card.isShown() && card.getWidth() > 0 && !hit(card, downX, downY, false);
             }
             if (tracking) {
+                rail.getLocationOnScreen(location);
                 MotionEvent copy = MotionEvent.obtain(e);
                 copy.setLocation(e.getRawX() - location[0], e.getRawY() - location[1]);
                 try { rail.dispatchTouchEvent(copy); } finally { copy.recycle(); }
@@ -923,6 +948,22 @@ final class ControlPages {
         ValueAnimator serviceAnimation;
         final Rail rail;
         final int slop, actionSize, railSize, railStep;
+        private final Runnable refreshTheme = this::refreshTiles;
+
+        private void refreshTiles() {
+            if (!isAttachedToWindow() || edit.editing() || shownEditor()) return;
+            try {
+                ControlCenter.refreshAfterEdit(panel);
+                if (connection != null) connection.root.requestLayout();
+                if (connectionPage != null) connectionPage.invalidate();
+            } catch (RuntimeException | LinkageError ignored) { }
+        }
+
+        @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
+            super.onConfigurationChanged(config);
+            removeCallbacks(refreshTheme);
+            postOnAnimation(refreshTheme);
+        }
 
         Chrome(Context context) {
             super(context);
@@ -968,6 +1009,7 @@ final class ControlPages {
         }
 
         @Override protected void onDetachedFromWindow() {
+            removeCallbacks(refreshTheme);
             ViewTreeObserver observer = getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
             entrance.reset();
@@ -1000,6 +1042,12 @@ final class ControlPages {
                 followPanel();
             }
             else if (showing && page != MUSIC && !secondary && (closing || pull <= 0f)) restoreHeader();
+            if (afterMusic >= 0 && (closing || exiting || edit.editing())) afterMusic = -1;
+            if (afterMusic >= 0 && showing && panel.isShown() && !shownDetail()) {
+                int destination = afterMusic;
+                afterMusic = -1;
+                select(destination, true);
+            }
             return true;
         }
 
@@ -1053,10 +1101,10 @@ final class ControlPages {
             setEnabled(power, add.isEnabled());
             boolean hasService = service != null && serviceLabel.getWidth() > 0 && service.visible();
             if (service != null) service.mirror(hasService);
-            if (!exiting) setServiceWanted(hasService);
+            if (!exiting && page != MUSIC) setServiceWanted(hasService);
             float gap = serviceGap;
             if (header != null && status.isAttachedToWindow()) header.follow(progress,
-                    gap * PageMotion.ease(progress * 1.65f) + bounce, topAlpha, (1f - PageMotion.clamp(preview)) * getAlpha());
+                    gap * PageMotion.ease(progress * 1.65f) + bounce, topAlpha, (1f - PageMotion.clamp(preview)) * getAlpha(),exiting);
             if (custom != null) move(custom, gap);
             move(rail, gap);
             float reveal = PageMotion.serviceReveal(progress, presence);
@@ -1379,6 +1427,12 @@ final class ControlPages {
                 }
                 trackPop(target, y);
                 hovered = target;
+                // Closing the player detaches this rail. Keep the pointer until UP
+                // so the last hovered button, not the first crossed one, wins.
+                if (this == music.rail) {
+                    updateHighlight(target);
+                    return;
+                }
                 if (available(target) && target != (handoff == null ? page : handoff.target)) retarget(target);
             }
 
@@ -1462,8 +1516,17 @@ final class ControlPages {
                 if (!tracking) return;
                 if (up && scrubbing) scrub(y);
                 boolean wasScrubbing = scrubbing;
+                int destination = hovered;
                 stopTracking();
                 if (wasScrubbing) {
+                    if (this == music.rail) {
+                        animatePop(-1);
+                        updateHighlight(MUSIC);
+                        stopAnimation();
+                        if (up && destination >= 0 && destination != MUSIC && available(destination)) select(destination,true);
+                        else rebound();
+                        return;
+                    }
                     if (page == MUSIC && !music.seen && this == chrome.rail && (handoff == null || handoff.target == MUSIC)) music.open();
                     animatePop(-1);
                     if (!up && handoff != null && handoff.target != page) retarget(page);

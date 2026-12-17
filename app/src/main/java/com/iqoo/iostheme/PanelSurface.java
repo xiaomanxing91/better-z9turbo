@@ -53,31 +53,29 @@ final class PanelSurface {
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { return false; }
     }
 
-    private static Drawable cloneOf(Drawable source, View view) {
-        if (source == null || source.getConstantState() == null) return null;
-        Drawable copy = source.getConstantState().newDrawable(view.getResources(), view.getContext().getTheme()).mutate();
-        copy.setAlpha(source.getAlpha());
-        return copy;
-    }
-
-    private static View fromLayout(View source) {
-        var resources = source.getResources();
-        int id = resources.getIdentifier("vivo_super_qs_tile_connect_layout", "layout", "com.vivo.systemuiplugin");
-        if (id != 0) try (var xml = resources.getLayout(id)) {
-            while (xml.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                if (xml.getEventType() == org.xmlpull.v1.XmlPullParser.START_TAG
-                        && source.getClass().getName().equals(xml.getName()))
-                    return (View) XposedHelpers.newInstance(source.getClass(), source.getContext(), xml);
-            }
-        } catch (Exception | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
-        return (View) XposedHelpers.newInstance(source.getClass(), source.getContext());
+    // Inflate the real plugin tree so its style, child LayoutParams, edge layer
+    // and onFinishInflate callbacks are the same as on the first page. Only
+    // the effect shell is attached. Never attach a second set of tile buttons.
+    private static FrameLayout inflateShell(FrameLayout host) {
+        var context = host.getContext();
+        int id = host.getResources().getIdentifier("vivo_super_qs_tile_connect_layout", "layout", "com.vivo.systemuiplugin");
+        if (id == 0) return null;
+        FrameLayout staging = new FrameLayout(context);
+        android.view.LayoutInflater.from(context).cloneInContext(context).inflate(id,staging,true);
+        View content = ControlCenter.child(staging,"root_view");
+        if (content == null || !(content.getParent() instanceof FrameLayout frame)
+                || frame.getClass() != host.getClass() || !(frame.getChildAt(0) instanceof ImageView)) return null;
+        frame.removeView(content);
+        if (frame.getParent() instanceof ViewGroup parent) parent.removeView(frame);
+        return frame;
     }
 
     void attachEffect(FrameLayout target) {
         if (!(sample instanceof FrameLayout host) || !(host.getChildAt(0) instanceof ImageView source)) return;
         try {
-            FrameLayout frame = (FrameLayout) fromLayout(host);
-            ImageView base = (ImageView) fromLayout(source);
+            FrameLayout frame = inflateShell(host);
+            if (frame == null) { report(4); return; }
+            ImageView base = (ImageView) frame.getChildAt(0);
             frame.setId(View.NO_ID); base.setId(View.NO_ID);
             frame.setOutlineProvider(new android.view.ViewOutlineProvider() {
                 @Override public void getOutline(View v, Outline out) {
@@ -88,7 +86,7 @@ final class PanelSurface {
             frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             frame.setClickable(false); base.setClickable(false);
             frame.setFocusable(false); base.setFocusable(false);
-            frame.addView(base, new FrameLayout.LayoutParams(-1,-1));
+            base.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
             target.addView(frame, 0, new FrameLayout.LayoutParams(-1,-1));
             effect = frame; image = base;
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { report(4); }
@@ -97,7 +95,7 @@ final class PanelSurface {
     private static void report(int mode) {
         if ((logged & mode) != 0) return;
         logged |= mode;
-        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v39 surface " +
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v40 surface " +
                 (mode == 1 ? "frame+image blur" : mode == 2 ? "frame+image drawable" : "resource fallback"));
     }
 
@@ -124,19 +122,14 @@ final class PanelSurface {
         try {
             if (sample instanceof ViewGroup host && host.getChildAt(0) instanceof ImageView src && image instanceof ImageView dst) {
                 effect.setVisibility(View.VISIBLE);
-                boolean sameTheme = mode == (host.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
-                effect.setBackground(sameTheme ? cloneOf(host.getBackground(),effect) : null);
-                effect.setForeground(sameTheme ? cloneOf(host.getForeground(),effect) : null);
-                dst.setBackground(sameTheme ? cloneOf(src.getBackground(),dst) : null);
-                dst.setImageDrawable(sameTheme ? cloneOf(src.getDrawable(),dst) : null);
-                dst.setImageTintList(sameTheme ? src.getImageTintList() : null);
-                dst.setImageAlpha(src.getImageAlpha());
-                dst.setScaleType(src.getScaleType());
-                boolean frameParams = copyMaterial(host,effect,mode), imageParams = copyMaterial(src,dst,mode);
+                // Keep the plugin's own drawables, tint and foreground. Cloning
+                // from the hidden tile loses its runtime blur and border state.
+                copyMaterial(host,effect,mode);
+                copyMaterial(src,dst,mode);
                 boolean frameBlur = refresh(effect,next), imageBlur = refresh(dst,next);
-                boolean blur = frameParams && frameBlur || imageParams && imageBlur;
-                nativeBase = blur || (mode != Configuration.UI_MODE_NIGHT_NO &&
-                        (dst.getDrawable()!=null || dst.getBackground()!=null || effect.getBackground()!=null));
+                boolean blur = frameBlur || imageBlur;
+                nativeBase = blur || dst.getDrawable()!=null || dst.getBackground()!=null
+                        || effect.getBackground()!=null || effect.getForeground()!=null;
                 report(blur ? 1 : nativeBase ? 2 : 4);
             }
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
@@ -181,7 +174,10 @@ final class PanelSurface {
 
     void draw(Canvas c, Paint p, float w, float h, float radius) {
         p.setStyle(Paint.Style.FILL);
-        if (sample != null && night(sample) != mode) resize(radius);
+        if (sample != null && night(sample) != mode) {
+            readMaterial();
+            if (effect != null) effect.post(() -> resize(radius));
+        }
         if (nativeBase) return;
         if (cardBase != null) {
             cardBase.setBounds(0, 0, (int) w, (int) h);

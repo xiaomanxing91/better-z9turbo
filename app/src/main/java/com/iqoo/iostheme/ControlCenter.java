@@ -350,7 +350,9 @@ final class ControlCenter {
         private void register(int index) {
             View tile = source(index);
             ImageView image = background(tile);
-            if (image == null || image.getTag(GROUP_BG) instanceof Base) return;
+            if (image == null) return;
+            if (image.getTag(GROUP_BG) instanceof Base base && base.owner == this && base.tile == tile
+                    && base.symbol == ConnectionFace.GROUP[index]) return;
             image.setTag(GROUP_BG, new Base(this, tile, ConnectionFace.GROUP[index]));
             image.invalidate();
         }
@@ -410,10 +412,9 @@ final class ControlCenter {
                 extrasScheduled = true;
                 root.post(this::addNativeButtons);
             }
-            if (!arranged) {
-                wifiBase = background(wifiTile);
-                for (int i = 0; i <= 5; i++) register(i);
-            }
+            // A theme change may replace mBg while retaining the tile and grid.
+            wifiBase = background(wifiTile);
+            for (int i = 0; i <= 5; i++) register(i);
             int left = positions.left(), right = positions.right(), lower = positions.lower(), upper = positions.upper();
             var open = ConnectionGeometry.expanded(w, root.getHeight());
             int insetX = 0, insetY = 0;

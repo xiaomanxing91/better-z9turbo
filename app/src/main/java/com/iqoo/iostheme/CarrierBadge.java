@@ -16,7 +16,7 @@ final class CarrierBadge extends Drawable {
     private final TextUtils.TruncateAt originalEllipsize;
     private final LinearLayout row;
     private final ImageView badge;
-    private final int gap, width, height;
+    private final int gap, width, height, leading;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
     private final String label;
@@ -49,23 +49,26 @@ final class CarrierBadge extends Drawable {
         width = Math.round(p.measureText(label)+6*d);
         height = Math.round(13*d);
         setBounds(0,0,width,height);
-        gap = Math.round(3*d);
+        leading = Math.round(4*d);
+        gap = Math.round(2*d);
         badge = new ImageView(text.getContext());
         badge.setImageDrawable(this);
         badge.setContentDescription(name);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width,height);
         params.gravity = Gravity.CENTER_VERTICAL;
+        params.leftMargin = leading;
         params.rightMargin = gap;
         row.addView(badge,row.indexOfChild(text),params);
         carrier.setEllipsize(TextUtils.TruncateAt.END);
     }
 
     private void update(int limit) {
-        int left = badge.isLaidOut() ? badge.getLeft() : carrier.getLeft();
+        int left = badge.isLaidOut() ? badge.getLeft() : carrier.getLeft()+leading;
         if (limit > left + width + gap) {
             int available = SimLabels.carrierWidth(limit,left,width,gap,originalMax);
             if (available != carrier.getMaxWidth()) carrier.setMaxWidth(available);
         }
+        if (carrier.getScrollX() != 0) carrier.scrollTo(0,carrier.getScrollY());
         int visibility = carrier.getVisibility();
         if (badge.getVisibility()!=visibility) badge.setVisibility(visibility);
         if (p.getColor() != carrier.getCurrentTextColor()) badge.invalidate();

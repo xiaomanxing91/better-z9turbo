@@ -33,7 +33,7 @@ final class BatteryFlight extends Drawable {
     private float startX, startY, endX, endY, x, y, progress, reveal, opacity;
     private int width, height, iconsX, iconsY;
 
-    void follow(View icon, float t, float signalY, float outside, float alpha) {
+    void follow(View icon, float t, float signalY, float outside, float alpha, boolean exiting) {
         View origin = home.get(), root = bar.get();
         if (t >= 1 || icon == null || icon.getWidth() == 0 || !icon.isAttachedToWindow()
                 || origin == null || root == null || level < 0 || !origin.isAttachedToWindow()
@@ -63,18 +63,26 @@ final class BatteryFlight extends Drawable {
             host.getOverlay().add(this);
             progress = -1;
         }
-        homeAlpha.apply(0f);
+        // The outgoing shade can already be transparent while its height is
+        // nonzero. Do not hold the other window's system icons invisible then.
+        if (exiting) homeAlpha.restore();
+        else homeAlpha.apply(0f);
         meterAlpha.apply(0f);
         icon.getLocationInWindow(xy);
         width = icon.getWidth(); height = icon.getHeight();
         float right = xy[0] + width, center = xy[1] + height * .5f - signalY;
-        if (progress == t && endX == right && endY == center && opacity == alpha && reveal == outside) return;
+        if (exiting) alpha *= PageMotion.ease((t-.08f)/.24f);
+        boolean includeHome = !exiting;
+        if (progress == t && endX == right && endY == center && opacity == alpha && reveal == outside && drawHome == includeHome) return;
+        drawHome = includeHome;
         endX = right; endY = center; progress = t; opacity = alpha; reveal = outside;
         float travel = PageMotion.batteryTravel(t);
         x = startX + (endX - startX) * travel;
         y = startY + (endY - startY) * travel;
         invalidateSelf();
     }
+
+    private boolean drawHome;
 
     void stop() {
         if (window == null) return;
@@ -87,7 +95,7 @@ final class BatteryFlight extends Drawable {
     @Override public void draw(Canvas c) {
         if (window == null || opacity <= 0 || level < 0) return;
         float fade = PageMotion.homeFade(progress) * opacity;
-        if (fade > 0 && icons != null && icons.isAttachedToWindow()) {
+        if (drawHome && fade > 0 && icons != null && icons.isAttachedToWindow()) {
             int save = c.save();
             try {
                 // Only the system indicators left of the battery. Never copy app content.

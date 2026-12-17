@@ -208,7 +208,7 @@ final class ControlHeader {
         });
     }
 
-    void follow(float pull, float offset, float alpha, float flightAlpha) {
+    void follow(float pull, float offset, float alpha, float flightAlpha, boolean exiting) {
         if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
                 || !HOST.equals(host.getClass().getName())) { flight.stop(); return; }
         // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
@@ -233,7 +233,7 @@ final class ControlHeader {
         fade.apply(alpha);
         primary.place(y);
         secondary.place(y);
-        flight.follow(batteryIcon, pull, signalY, percent, flightAlpha);
+        flight.follow(batteryIcon, pull, signalY, percent, flightAlpha, exiting);
         placeholder.apply(0f);
     }
 
@@ -282,7 +282,8 @@ final class ControlHeader {
         boolean hasExtras = portrait && extraIcons != null && extras != null && second.getVisibility() == View.VISIBLE
                 && extras.getVisibility() == View.VISIBLE && extraIcons.getVisibility() == View.VISIBLE && extraIcons.getWidth() > 0;
         rows = HeaderRows.place(dual || hasExtras, secondPrimary, dy, first.getHeight(), top());
-        int limit = Math.max(0, firstNet.getWidth() - Math.round(44 * density));
+        View wifi = wireless == null ? null : find(wireless,"wifi_combo");
+        int limit = SimLabels.carrierLimit(firstNet.getWidth(),wifi == null ? 0 : wifi.getWidth(),density);
         line1 = CarrierBadge.bind(root, line1, 1, portrait ? labels.first() : "", limit);
         line2 = CarrierBadge.bind(root, line2, 2, portrait ? labels.second() : "", limit);
         // The first native row owns Wi-Fi and the battery even when SIM 2 carries data.

@@ -15,7 +15,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="iQOO 状态栏 v39 · 控制中心自定义布局与双卡标识" />
+            android:value="iQOO 状态栏 v40 · 控制中心自定义布局与双卡标识" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
