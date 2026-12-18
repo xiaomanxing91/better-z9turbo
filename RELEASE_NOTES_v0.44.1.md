@@ -33,10 +33,10 @@
 ## APK artifact
 
 - Path `app/build/outputs/apk/debug/app-debug.apk`
-- Size `167517` bytes
+- Size `324544` bytes
 - SHA-256
 
-  `be1b0d9213c2f0502288f65c422ec3eea350925c616d6d9299f674e0271449d6`
+  `d3cdc65a87da1962e70777cb13644a63f34b47ebf96f6dbf4ab9f8004ed0b640`
 
 ## Verification limits
 
