@@ -33,6 +33,8 @@ public final class MainHook implements IXposedHookLoadPackage {
     private static final String HEADER = PLUGIN + ".systemui.statusbar.header.VivoQSHeader";
     private static final String NETWORK = "com.vivo.systemui.statusbar.network.";
     private static final String WIFI_TASK = SYSTEM + ".statusbar.pipeline.wifi.ui.binder.WifiViewBinder$bind$updateTask$1";
+    private static final String ACTIVATABLE_NOTIFICATION =
+            SYSTEM + ".statusbar.notification.row.ActivatableNotificationView";
     static final String BATTERY = "com.vivo.systemui.battery.VivoHorBatteryIconView";
     private static final int CLOCK = 0x1f00a000;
     static final int SIGNAL = 0x1f00a001, WIFI = 0x1f00a002;
@@ -50,12 +52,14 @@ public final class MainHook implements IXposedHookLoadPackage {
     private final Set<String> logged = new HashSet<>();
     private final ThreadLocal<IosIconDrawer> drawers = ThreadLocal.withInitial(IosIconDrawer::new);
     private int errors;
+    private int notificationCardHits;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam pkg) {
         if (!SYSTEM.equals(pkg.packageName) || !SYSTEM.equals(pkg.processName)) return;
         ClassLoader cl = pkg.classLoader;
         Class<?> materialApi = XposedHelpers.findClassIfExists(PanelSurface.DELEGATOR,cl);
         if (materialApi != null) observeMaterial(cl);
+        observeNotificationCards(cl);
         hook(cl, BAR, "onFinishInflate", after(p -> {
             View root = (View) p.thisObject;
             View clock = find(root, "clock");
@@ -641,6 +645,20 @@ public final class MainHook implements IXposedHookLoadPackage {
     private void observeMaterial(ClassLoader loader) {
         hook(loader, PanelSurface.DELEGATOR, "setMaterial", View.class, int.class, int.class,
                 after(paint -> PanelSurface.assigned((View) paint.args[0], (int) paint.args[1], (int) paint.args[2])));
+    }
+
+    /** Observe notification card availability without changing drawing or interaction. */
+    private void observeNotificationCards(ClassLoader loader) {
+        if (XposedHelpers.findClassIfExists(ACTIVATABLE_NOTIFICATION, loader) == null) {
+            once("notification card class absent");
+            return;
+        }
+        hook(loader, ACTIVATABLE_NOTIFICATION, "onAttachedToWindow", after(p -> {
+            int count = ++notificationCardHits;
+            if (count <= 3 || count % 10 == 0)
+                log("notification card class hit count=" + count);
+        }));
+        once("notification card observer registered");
     }
 
     private void hook(ClassLoader cl, String owner, String name, Object... args) {

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'app/src/main/java'
 $output = Join-Path $root 'build/local-checks'
-$checks = 'LayoutCheck', 'PageMotionCheck', 'PanelEditCheck', 'PanelGeometryCheck', 'SimLabelsCheck'
+$checks = 'LayoutCheck', 'PageMotionCheck', 'PanelEditCheck', 'PanelGeometryCheck', 'SimLabelsCheck', 'SurfaceStateCheck'
 $files = foreach ($check in $checks) { Join-Path $PSScriptRoot "$check.java" }
 
 $bin = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin' }
