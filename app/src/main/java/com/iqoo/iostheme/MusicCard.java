@@ -90,9 +90,18 @@ final class MusicCard extends FrameLayout {
         int w = r-l, h = b-t, margin = w/12, side = Math.min(w-2*margin,h*54/100);
         int top = margin+side, button = Math.min(w/5,h/7);
         place(cover,(w-side)/2,margin,side,side);
-        place(title,margin,top+h/50,w-2*margin-button,h/13);
-        place(artist,margin,top+h/11,w-2*margin-button,h/16);
-        place(output,w-margin-button,top+h/12-button/2,button,button);
+        int titleY = top+h/50;
+        int titleH = h/13;
+        place(title,margin,titleY,w-2*margin-button,titleH);
+        int artistY = top+h/11;
+        int artistH = h/16;
+        place(artist,margin,artistY,w-2*margin-button,artistH);
+        // With no author line, center the output glyph on the title baseline.
+        // A populated author keeps the two-line media layout unchanged.
+        int outputCenterY = TextUtils.isEmpty(artist.getText())
+                ? titleY + titleH/2
+                : top+h/12;
+        place(output,w-margin-button,outputCenterY-button/2,button,button);
         int y = h-margin-button;
         place(prev,w/5-button/2,y,button,button);
         place(play,w/2-button/2,y,button,button);

@@ -30,7 +30,7 @@ final class ConnectionSurface {
     private final Class<?> qsUtils, blurApi;
     private int width, height;
     private float radius;
-    private boolean nativeBlur, updating, degraded;
+    private boolean nativeBlur, updating, degraded, materialEvaluated;
     private int fallbackColor = Color.DKGRAY;
     private final Runnable inspect = this::report;
 
@@ -128,6 +128,7 @@ final class ConnectionSurface {
                 XposedHelpers.callMethod(base, "clearBlurBg");
             }
             base.setBackgroundColor(nativeBlur ? Color.TRANSPARENT : color);
+            materialEvaluated = true;
             queueReport();
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError failure) {
             degrade(needsClear);
@@ -153,6 +154,10 @@ final class ConnectionSurface {
             width = w;
             height = h;
             radius = next;
+            // Some SystemUI builds register the listeners without invoking them.
+            // Evaluate once after the first real layout so the initial report reflects
+            // the actual blur capability instead of the default false state.
+            if (!materialEvaluated) updateMaterial();
             queueReport();
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError failure) {
             degrade(true);

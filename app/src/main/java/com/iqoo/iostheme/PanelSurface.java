@@ -48,6 +48,7 @@ final class PanelSurface {
     private static int logged;
     private boolean nativeBase;
     private float radius;
+    private int effectWidth, effectHeight;
     private int mode;
     private boolean wide;
     private static int night(View view) {
@@ -167,8 +168,13 @@ final class PanelSurface {
     void resize(float next) {
         if (sample == null || next <= 0) return;
         if (mode != night(sample)) readMaterial();
-        if (effect == null || !effect.isAttachedToWindow() || radius == next) return;
+        if (effect == null || !effect.isAttachedToWindow()) return;
+        int currentWidth = effect.getWidth(), currentHeight = effect.getHeight();
+        boolean geometryChanged = effectWidth != currentWidth || effectHeight != currentHeight;
+        if (radius == next && !geometryChanged) return;
         radius = next;
+        effectWidth = currentWidth;
+        effectHeight = currentHeight;
         effect.invalidateOutline();
         nativeBase = false;
         try {
