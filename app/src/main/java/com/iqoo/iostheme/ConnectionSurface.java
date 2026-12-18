@@ -8,7 +8,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.ref.Reference;
 import java.lang.reflect.Proxy;
 import java.util.HashSet;
@@ -25,23 +24,24 @@ final class ConnectionSurface {
     private static final Set<String> REPORTED = new HashSet<>();
 
     private final View nativeGroup;
+    private final GroupColor groupColor;
     private final ImageView base;
     private final Object helper, light, dark;
     private final Class<?> qsUtils, blurApi;
     private int width, height;
-    private float radius;
+    private final boolean square;
     private boolean nativeBlur, updating, degraded, materialEvaluated;
     private int fallbackColor = Color.DKGRAY;
     private final Runnable inspect = this::report;
 
-    static ConnectionSurface attach(FrameLayout tile, ControlCenter.ConnectionCard card) {
+    static ConnectionSurface attach(FrameLayout tile, ControlCenter.ConnectionCard card, boolean square) {
         if (card == null || !(card.root.getParent() instanceof FrameLayout sourceFrame)) return null;
         FrameLayout frame = null;
         try {
             if (!(XposedHelpers.getObjectField(card.card, "mBg") instanceof ImageView source)) return null;
             frame = create(sourceFrame.getClass().asSubclass(FrameLayout.class), sourceFrame.getContext());
             ImageView base = create(source.getClass().asSubclass(ImageView.class), source.getContext());
-            ConnectionSurface surface = new ConnectionSurface(card.card, base, tile);
+            ConnectionSurface surface = new ConnectionSurface(card.card, base, tile, square);
 
             frame.setClipChildren(false);
             frame.setClipToPadding(false);
@@ -49,7 +49,7 @@ final class ConnectionSurface {
             frame.addView(base, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             tile.addView(frame, 0, new FrameLayout.LayoutParams(-1, -1));
             return surface;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError | XposedHelpers.InvocationTargetError failure) {
             if (frame != null && frame.getParent() == tile) tile.removeView(frame);
             reportFailure("could not attach native group background", failure);
             return null;
@@ -62,8 +62,10 @@ final class ConnectionSurface {
         return constructor.newInstance(context);
     }
 
-    private ConnectionSurface(View nativeGroup, ImageView base, FrameLayout tile) {
+    private ConnectionSurface(View nativeGroup, ImageView base, FrameLayout tile, boolean square) throws ReflectiveOperationException {
+        this.square = square;
         this.nativeGroup = nativeGroup;
+        groupColor = new GroupColor(nativeGroup);
         this.base = base;
         ClassLoader loader = base.getClass().getClassLoader();
         Class<?> params = XposedHelpers.findClass(QS + "ui.VivoThreeLayerMaterialParamsKt", loader);
@@ -73,9 +75,11 @@ final class ConnectionSurface {
         dark = XposedHelpers.callStaticMethod(params, "getQsInActiveMaterialParamDark");
         helper = XposedHelpers.callMethod(base, "getMEffectHelper");
 
-        XposedHelpers.callMethod(base, "setHwlayParentView", nativeGroup);
+        // Each background belongs to its own visible tile, not the hidden first page.
+        XposedHelpers.callMethod(base, "setHwlayParentView", tile);
         XposedHelpers.callMethod(base, "addViewEffectFlag", GROUP_EFFECTS);
-        XposedHelpers.callMethod(helper, "useTileRadius", false);
+        // Keep the stock group corner provider for squares, including its theme callbacks.
+        if (!square) XposedHelpers.callMethod(helper, "useTileRadius", false);
         base.setBackgroundColor(groupColor());
         XposedHelpers.callMethod(base, "setLightAndDarkMaterialParam", light, dark);
         listen(loader, "RealTimeBlurChangedListener", "setOnRealTimeBlurChangedListener", "onRealTimeBlurChanged");
@@ -99,9 +103,9 @@ final class ConnectionSurface {
         XposedHelpers.callMethod(base, setter, observer);
     }
 
-    private int groupColor() {
+    private int groupColor() throws ReflectiveOperationException {
         // getTileBgColor follows the user's Control Center theme, including its no-blur styles.
-        int color = (int) XposedHelpers.callMethod(nativeGroup, "getTileBgColor");
+        int color = groupColor.read();
         if (Color.alpha(color) != 0) fallbackColor = color;
         return color;
     }
@@ -112,6 +116,11 @@ final class ConnectionSurface {
 
     void updateMaterial() {
         if (degraded || updating || !base.isAttachedToWindow()) return;
+        if (base.getWidth() <= 0 || base.getHeight() <= 0) {
+            // A theme or blur callback can arrive between two identical layouts.
+            materialEvaluated = false;
+            return;
+        }
         updating = true;
         boolean needsClear = true;
         try {
@@ -130,7 +139,7 @@ final class ConnectionSurface {
             base.setBackgroundColor(nativeBlur ? Color.TRANSPARENT : color);
             materialEvaluated = true;
             queueReport();
-        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError failure) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError | XposedHelpers.InvocationTargetError failure) {
             degrade(needsClear);
             reportFailure("could not update native material", failure);
         } finally {
@@ -140,20 +149,29 @@ final class ConnectionSurface {
 
     void onAttached() {
         base.removeCallbacks(inspect);
-        base.postOnAnimation(this::updateMaterial);
+        materialEvaluated = false;
+        base.postOnAnimation(() -> {
+            if (!materialEvaluated) updateMaterial();
+        });
     }
 
-    void resize(float next) {
+    void resize() {
         if (degraded || !base.isAttachedToWindow() || base.getWidth() <= 0 || base.getHeight() <= 0) return;
         int w = base.getWidth(), h = base.getHeight();
-        if (width == w && height == h && radius == next) return;
+        if (width == w && height == h) {
+            if (!materialEvaluated) updateMaterial();
+            return;
+        }
         try {
-            // The image view exposes the radius through its helper. The helper also sizes the edge node.
-            XposedHelpers.callMethod(helper, "setCustomRadius", next, next);
-            XposedHelpers.callMethod(helper, "resizePath", 0f, 0f, (float) w, (float) h);
+            // VivoEffectHelper.onLayoutChange sizes both the native blur and its edge.
+            // Only the pill-shaped rows need a different radius.
+            if (!square) {
+                float next = h * .5f;
+                XposedHelpers.callMethod(helper, "setCustomRadius", next, next);
+                XposedHelpers.callMethod(helper, "resizePath", 0f, 0f, (float) w, (float) h);
+            }
             width = w;
             height = h;
-            radius = next;
             // Some SystemUI builds register the listeners without invoking them.
             // Evaluate once after the first real layout so the initial report reflects
             // the actual blur capability instead of the default false state.
@@ -199,13 +217,23 @@ final class ConnectionSurface {
         String shape = width == height ? "square" : "strip";
         int mode = base.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         String modeName = mode == Configuration.UI_MODE_NIGHT_YES ? "night" : "day";
-        String edge = "unknown";
+        String home = "unavailable";
         try {
-            Object effect = XposedHelpers.callMethod(base, "getViewEffect");
+            if (XposedHelpers.getObjectField(nativeGroup, "mBg") instanceof ImageView source)
+                home = describe(source);
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
+        reportOnce(shape + " " + modeName + " native " + describe(base) + " home " + home);
+    }
+
+    private String describe(ImageView layer) {
+        String blur = "unknown", edge = "unknown";
+        try {
+            blur = String.valueOf(XposedHelpers.callStaticMethod(blurApi, "hasSetMaterial", layer));
+            Object effect = XposedHelpers.callMethod(layer, "getViewEffect");
             Object ref = XposedHelpers.getObjectField(effect, "mBorderHighLightEffectRef");
             edge = ref instanceof Reference<?> border && border.get() != null ? "present" : "absent";
         } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError ignored) { }
-        reportOnce(shape + " " + modeName + " native blur=" + nativeBlur + " edge=" + edge);
+        return "blur=" + blur + " edge=" + edge;
     }
 
     private static void reportOnce(String message) {

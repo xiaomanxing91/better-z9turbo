@@ -159,7 +159,7 @@ final class CustomControls extends FrameLayout {
         private void attachMaterial(ControlCenter.ConnectionCard card) {
             connections = card;
             if (connectionStyle) {
-                connectionSurface = ConnectionSurface.attach(this, card);
+                connectionSurface = ConnectionSurface.attach(this, card, slot.square());
                 if (connectionSurface != null) return;
             }
             surface = new PanelSurface();
@@ -176,7 +176,7 @@ final class CustomControls extends FrameLayout {
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
             super.onLayout(changed,l,t,r,b);
-            if (connectionSurface != null) connectionSurface.resize(cardRadius(getHeight()));
+            if (connectionSurface != null) connectionSurface.resize();
             if (surface != null) surface.resize(cardRadius(getHeight()));
         }
         private float cardRadius(float height) { return height * (slot.square() || slot.connection() ? .24f : .5f); }

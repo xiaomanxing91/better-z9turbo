@@ -24,7 +24,29 @@ public final class SurfaceStateCheck {
         }
     }
 
-    public static void main(String[] args) {
+    private static class NativeGroup {
+        int color = 0x668899AA;
+        private int getTileBgColor() { return color; }
+    }
+
+    private static final class ConnectionGroup extends NativeGroup {
+        private int getTileBgColor(int state) { throw new AssertionError("wrong overload"); }
+    }
+
+    public static void main(String[] args) throws ReflectiveOperationException {
+        ConnectionGroup group = new ConnectionGroup();
+        GroupColor color = new GroupColor(group);
+        require(color.read() == group.color, "private parent color getter");
+        group.color = 0xFF121212;
+        require(color.read() == group.color, "reread after theme change");
+        for (int argb : new int[]{0x66121212, 0x00121212, 0xFF121212}) {
+            group.color = argb;
+            require(color.read() == argb, "alpha-only change lost: " + Integer.toHexString(argb));
+        }
+        try {
+            new GroupColor(new Object());
+            throw new AssertionError("missing getter accepted");
+        } catch (NoSuchMethodException expected) { }
         SurfaceState state = new SurfaceState();
         state.resize(1, 0, 0, 28f);
         require(state.materialUpdates == 0 && !state.evaluated,
@@ -44,7 +66,18 @@ public final class SurfaceStateCheck {
         state.resize(2, 400, 800, 32f);
         require(state.materialUpdates == 4 && state.radius == 32f,
                 "portrait geometry and radius update are observed");
-        System.out.println("PASS: day/night, duplicate resize, and rotation geometry transitions");
+        state.resize(2, 0, 0, 0f);
+        require(state.materialUpdates == 4 && state.width == 400 && state.height == 800
+                        && state.radius == 32f,
+                "zero-size relayout does not discard stable material geometry");
+        state.resize(2, 400, 800, 32f);
+        require(state.materialUpdates == 4, "restoring the same geometry does not refresh twice");
+        state.resize(2, 400, 800, 28f);
+        require(state.materialUpdates == 5 && state.radius == 28f, "radius-only change is applied");
+        state.resize(1, 400, 800, 28f);
+        state.resize(1, 400, 800, 28f);
+        require(state.materialUpdates == 6 && state.mode == 1, "return to day refreshes exactly once");
+        System.out.println("PASS: group color alpha; surface model day/night, rotation, radius and zero-size recovery");
     }
 
     private static void require(boolean condition, String message) {
