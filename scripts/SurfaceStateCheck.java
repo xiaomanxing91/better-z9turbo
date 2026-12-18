@@ -10,6 +10,7 @@ public final class SurfaceStateCheck {
         boolean evaluated;
 
         void resize(int nextMode, int nextWidth, int nextHeight, float nextRadius) {
+            if (nextWidth <= 0 || nextHeight <= 0) return;
             boolean themeChanged = mode != nextMode;
             boolean geometryChanged = width != nextWidth || height != nextHeight;
             boolean radiusChanged = Float.compare(radius, nextRadius) != 0;
@@ -25,6 +26,12 @@ public final class SurfaceStateCheck {
 
     public static void main(String[] args) {
         SurfaceState state = new SurfaceState();
+        state.resize(1, 0, 0, 28f);
+        require(state.materialUpdates == 0 && !state.evaluated,
+                "zero-size pre-layout does not evaluate material");
+        state.resize(1, 0, 400, 28f);
+        require(state.materialUpdates == 0 && !state.evaluated,
+                "partially measured layout does not evaluate material");
         state.resize(1, 400, 400, 28f);
         require(state.materialUpdates == 1, "first layout evaluates material");
         state.resize(1, 400, 400, 28f);

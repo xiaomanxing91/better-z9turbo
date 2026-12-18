@@ -53,6 +53,7 @@ public final class MainHook implements IXposedHookLoadPackage {
     private final ThreadLocal<IosIconDrawer> drawers = ThreadLocal.withInitial(IosIconDrawer::new);
     private int errors;
     private int notificationCardHits;
+    private boolean notificationObserverRegistered;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam pkg) {
         if (!SYSTEM.equals(pkg.packageName) || !SYSTEM.equals(pkg.processName)) return;
@@ -649,10 +650,12 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     /** Observe notification card availability without changing drawing or interaction. */
     private void observeNotificationCards(ClassLoader loader) {
+        if (notificationObserverRegistered) return;
         if (XposedHelpers.findClassIfExists(ACTIVATABLE_NOTIFICATION, loader) == null) {
             once("notification card class absent");
             return;
         }
+        notificationObserverRegistered = true;
         hook(loader, ACTIVATABLE_NOTIFICATION, "onAttachedToWindow", after(p -> {
             int count = ++notificationCardHits;
             if (count <= 3 || count % 10 == 0)
