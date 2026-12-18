@@ -44,6 +44,7 @@ final class ControlPages {
     private boolean customChecked;
     private ControlLayout savedLayout;
     private boolean retriedCustom;
+    private boolean connectionReady;
     private ValueAnimator animation;
     private float pull, preview, scale = 1f, opacity = 1f;
     private View status, contentTarget;
@@ -60,7 +61,8 @@ final class ControlPages {
     private ControlHeader closingHeader;
     private float downX, downY;
     private float dragX, dragY, stretch, dragBase, entryScale = 1f;
-    private boolean stretchCandidate, stretching, cancellingStretch, drainGesture;
+    private boolean stretchCandidate, cancellingStretch;
+    private final PageMotion.PullGesture pullGesture = new PageMotion.PullGesture();
     private ValueAnimator stretchReturn, entryPop;
 
     private ControlPages(FrameLayout panel) {
@@ -196,11 +198,7 @@ final class ControlPages {
         if (editing) {
             p.clearPage(true);
             p.refreshChrome();
-            if (p.custom != null) {
-                p.chrome.removeView(p.custom);
-                p.custom = null;
-                p.customChecked = p.retriedCustom = false;
-            }
+            p.chrome.discardCustom();
         } else {
             panel.postInvalidateOnAnimation();
         }
@@ -253,41 +251,39 @@ final class ControlPages {
         if (cancellingStretch) return false;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            drainGesture = stretchCandidate = false;
-            if (stretching) returnStretch();
-            stretching = false;
+            stretchCandidate = false;
+            if (pullGesture.finish()) returnStretch();
             return false;
         }
-        if (drainGesture) {
-            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) drainGesture = false;
-            return true;
-        }
-        if (stretchCandidate || stretching) {
+        boolean terminal = action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP;
+        if (pullGesture.drain(terminal)) return true;
+        if (stretchCandidate || pullGesture.active()) {
             float dx = event.getRawX() - dragX, dy = event.getRawY() - dragY;
             if (action == MotionEvent.ACTION_MOVE) {
-                if (!stretching && dy > chrome.slop && dy > Math.abs(dx) * 1.25f) {
-                    stretching = true;
+                if (!pullGesture.active() && dy > chrome.slop && dy > Math.abs(dx) * 1.25f) {
+                    pullGesture.takeOver();
                     outside = outsideTap = false;
                     MotionEvent cancel = MotionEvent.obtain(event);
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     cancellingStretch = true;
                     try { window.dispatchTouchEvent(cancel); }
                     finally { cancellingStretch = false; cancel.recycle(); }
+                    // The native cancel may synchronously reset the visual pull.
+                    if (!pullGesture.active()) return true;
                     if (stretchReturn != null) stretchReturn.cancel();
                     dragBase = stretch;
-                } else if (!stretching && (Math.abs(dx) > chrome.slop || dy < -chrome.slop)) {
+                } else if (!pullGesture.active() && (Math.abs(dx) > chrome.slop || dy < -chrome.slop)) {
                     stretchCandidate = false;
                 }
-                if (stretching) {
+                if (pullGesture.active()) {
                     setStretch(PageMotion.stretch(dy - chrome.slop, dragBase, chrome.pullLimit()));
                     return true;
                 }
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
-                    || action == MotionEvent.ACTION_POINTER_DOWN) {
+            } else if (terminal || action == MotionEvent.ACTION_POINTER_DOWN) {
                 stretchCandidate = false;
-                if (stretching) {
-                    stretching = false;
-                    drainGesture = action == MotionEvent.ACTION_POINTER_DOWN;
+                if (pullGesture.active()) {
+                    if (terminal) pullGesture.finish();
+                    else pullGesture.interrupt();
                     returnStretch();
                     return true;
                 }
@@ -347,7 +343,16 @@ final class ControlPages {
 
     private void update(ViewGroup next, boolean live, ControlCenter.ConnectionCard card, View media) {
         View nextMedia = directChildOf(next, media);
-        if (page != FAVORITES && (grid != next || connection != card || this.media != nextMedia || !live)) clearPage(true);
+        View nextScroller = next.getParent() instanceof View scroll && scroll.getParent() instanceof View v
+                && SCROLLER.equals(v.getClass().getName()) ? v : null;
+        boolean replaced = grid != next || connection != card || this.media != nextMedia
+                || mediaContent != media || scroller != nextScroller;
+        if (page != FAVORITES && (replaced || !live)) clearPage(true);
+        // The plugin can rebuild the native children without replacing the panel.
+        boolean ready = card != null && card.ready();
+        if (replaced || !live || (savedLayout != null && (connectionReady != ready
+                || custom != null && custom.lostSource()))) chrome.discardCustom();
+        connectionReady = ready;
         if (connection != card) {
             if (connection != null) connection.pages = null;
             chrome.add.bindSurface(card);
@@ -359,9 +364,7 @@ final class ControlPages {
         this.media = nextMedia;
         this.mediaContent = media;
         eligible = live;
-        if (grid.getParent() instanceof View scroll && scroll.getParent() instanceof View v
-                && SCROLLER.equals(v.getClass().getName())) scroller = v;
-        else scroller = null;
+        scroller = nextScroller;
         if (page == CONNECTIONS && (connection == null || !connection.ready())) clearPage(true);
         if (shownDetail() && page == CONNECTIONS) clearPage(true);
         refreshChrome();
@@ -597,7 +600,8 @@ final class ControlPages {
     }
 
     private void resetStretch() {
-        stretching = stretchCandidate = false;
+        stretchCandidate = false;
+        pullGesture.interrupt();
         if (stretchReturn != null) { stretchReturn.cancel(); stretchReturn = null; }
         if (stretch != 0f) setStretch(0f);
     }
@@ -992,6 +996,17 @@ final class ControlPages {
             if (scroller.getVisibility() == VISIBLE) { hiddenScroller = scroller; scroller.setVisibility(INVISIBLE); }
         }
 
+        private void discardCustom() {
+            hideCustom();
+            if (custom != null) {
+                if (contentTarget == custom) restoreContent();
+                removeView(custom);
+                custom = null;
+            }
+            customChecked = retriedCustom = false;
+            savedLayout = null;
+        }
+
         private void hideCustom() {
             if (custom != null) custom.setVisibility(GONE);
             if (hiddenScroller != null && hiddenScroller.getVisibility() == INVISIBLE) hiddenScroller.setVisibility(VISIBLE);
@@ -1228,6 +1243,7 @@ final class ControlPages {
                 if (!scrubbing) {
                     removeCallbacks(longPress);
                     stopAnimation();
+                    chrome.sync(); // A pending tap may have highlighted a different page.
                     scrubbing = true;
                     if (ValueAnimator.areAnimatorsEnabled()) animateTo(PageMotion.HELD, 1, 1, 95, null);
                     else setFrame(PageMotion.HELD, 1, 1);
@@ -1257,6 +1273,9 @@ final class ControlPages {
                 if (wasScrubbing) {
                     animatePop(-1);
                     stopAnimation();
+                    // Hand the currently displayed size to a single release spring.
+                    scale *= entryScale;
+                    resetEntryPop();
                     rebound();
                 } else if (up) {
                     int target = PageMotion.target(y, railSize, railStep, -1, 0);

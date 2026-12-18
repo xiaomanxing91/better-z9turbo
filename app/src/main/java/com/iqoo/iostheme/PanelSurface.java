@@ -139,7 +139,7 @@ final class PanelSurface {
     private static void report(int mode) {
         if ((logged & mode) != 0) return;
         logged |= mode;
-        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v42 surface " +
+        de.robv.android.xposed.XposedBridge.log("IQOO-iOS v" + BuildConfig.VERSION_CODE + " surface " +
                 (mode == 8 ? "live connection material verified" : mode == 1 ? "frame+image blur" :
                         mode == 2 ? "frame+image drawable" : "resource fallback"));
     }

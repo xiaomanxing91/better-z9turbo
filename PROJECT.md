@@ -2,7 +2,20 @@
 
 **目标**:在 iQOO Z9 Turbo 长续航版(PD2352M, OriginOS 6 / Android 16)上,通过 LSPosed 模块把系统 UI 改造成 iOS 27 / iPhone 17 视觉风格。
 
-**当前阶段**　Phase 1 v24（0.24.0），微调时钟和音量展开时的滑杆位置，待实机验证。
+**当前基线**　v44（0.44.0）测试版。模块日志前缀为 `IQOO-iOS [Phase1-v44]`。
+
+覆盖安装后，先在 LSPosed 中关闭并重新启用 iQOO iOS Theme，核对「系统界面」作用域，再在主题应用内选择「重启系统界面」并确认。部署脚本等待上述操作，不自动重启框架。
+
+- **恢复路径**　原生控件更换时重建自定义布局，连接卡未就绪且无其他可用控件时保留系统布局。状态行失效时恢复动画属性。可选动效初始化失败时仍注册面板布局回调。
+
+- **已落地**　状态栏时钟、信号和电池样式，控制中心自定义布局、双卡标识，以及常用、音乐、连接三页切换和媒体控制。
+- **控制中心路径**　`MainHook` 通过 vivo 插件 `com.vivo.systemuiplugin` 的类加载器挂接 `VivoSuperQSPanel` 和 `VivoSuperQSTileLayout`，由 `ControlCenter` 在竖屏下调整原生 View 布局。
+- **优先实测**　保存自定义布局并重启系统界面后检查排版。修改双卡标识后重新下拉，切换默认数据卡检查文字与电量有无重叠。连续拖动切页，检查媒体播放、连接开关、收起和再次展开。
+- **未验收**　v44 在目标机上的模块加载、状态同步、动画流畅度、控制中心材质及横竖屏切换恢复仍待实机确认。旧版截图和日志仅供历史参考。
+
+## 历史版本记录
+
+**v24（0.24.0）阶段记录**　微调时钟和音量展开时的滑杆位置，当时待实机验证。
 
 ### v26 测试版
 - 桌面时间恢复 16.5 sp，右移 5 dp，勿扰图标保持在同一行。
@@ -142,7 +155,7 @@ export ANDROID_HOME="D:\\_sdk\\android-sdk"
 # 产物:app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 部署到真机(重要!)
+## 历史部署流程（旧版命令，仅供追溯）
 ```bash
 # 1. 安装
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -152,7 +165,7 @@ adb shell "su -c '/data/adb/ksu/bin/ksud soft-reboot'"
 adb shell "ls -t /data/adb/lspd/log/ | head -1"   # 最新的 modules_*.log
 ```
 
-## 交付节奏
+## 历史交付计划（阶段状态以当时为准）
 - ✅ Phase 0:设备侦察 + LSPosed 链路验证(17:07 里程碑)
 - 🔧 Phase 1(当前):状态栏 iOS 图标(时钟✅/岛=原生原子岛/信号电池=v5 原位改绘待验证)→ 交付可装 APK
 - ⏳ Phase 2:控制中心 / 通知 / 锁屏
@@ -170,7 +183,10 @@ adb shell "ls -t /data/adb/lspd/log/ | head -1"   # 最新的 modules_*.log
 3. **C 布尔强制**:反射恒置 `mStatusIslandEnabled=true` + hook onStateChanged 防归零。
 mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多语义)、4=分屏 QS 态。验证口径:无通知时深色胶囊常驻屏幕顶部中央;有通知自然展开/收缩不吃电池;锁屏岛消失、解锁回常驻。
 
-## Phase 2 侦察:QS/锁屏已 Compose 化(重要,2026-12-15)
+## 历史推断（2026-12-15）　Phase 2 的 QS 与锁屏 Compose 侦察
+
+以下推断来自当时发现的 Compose 类和标志。关于 QS 主体无法使用 View hook 的判断不适用于 v42 的 vivo 插件路径。
+
 - **下拉控制中心(QS)**:Android 16 已迁移到 **Jetpack Compose** —— `com/android/systemui/qs/composefragment/`(QSFragmentComposeKt / SceneKeys / QSFragmentComposeViewModel)+ `qs/flags/QsInCompose` 标志全在。传统 View hook(挂 onDraw/布局)对 QS 面板主体**失效**;改造要走 Compose 侧(阶段化替换 tile composable / 动 GridAnchor)或改 QSTileViewImpl 层级视图(QSTileViewImpl 仍是传统 View,可 hook 单个磁贴)。
 - **vivo 亮度条是传统 View**:`com.vivo.systemui.qs.brightness.VivoBrightnessSliderView`(继承链到 View)→ 可 hook onDraw 做 iOS 风格亮度滑杆,是 Phase2 的落地抓手之一。
 - **锁屏**:`com/android/systemui/keyguard/ui/composable/`(LockscreenScene / DefaultBlueprint / DefaultClockSection / StatusBarSection / TopAreaSection)+ `keyguard/ui/view/layout/sections/KeyguardSectionsModule` —— 也是 **Compose blueprint 架构**,锁屏时钟/布局改造同走 Compose 侧;但 `TopAreaSection`(锁屏顶部状态栏区)含 View 兼容层,锁屏状态栏可复用 Phase1 的 hook 思路。
@@ -182,7 +198,7 @@ mIslandState 语义(推测):0=无、1=入岛前过渡、2=窄岛、3=宽岛(多�
 - **通知图标**:`StatusBarNotificationIconViewStore` / `NotificationIconContainerStatusBarViewBinder` 一族 viewbinder(注入式,非继承)hook 需要拦 binder 而不是 onDraw;但 `StatusBarIconView`(已用于 v6 WiFi 目标)就是通知图标本体 → **Phase2 通知图标 iOS 化可复用 v6 的 StatusBarIconView hook**。
 - 结论:通知面板/通知卡片圆角/通知图标可以传统 View 层改造;**iOS 通知弹窗样式化**(圆角卡片+胶囊标题)目标 = ActivatableNotificationView(卡片容器,可 hook onDraw 改圆角/背景)。
 
-## 设备离线期间已就绪清单(2026-12-15,等待真机)
+## 历史清单（2026-12-15，设备离线期间的构建、部署记录与推断）
 - 仓库 14 提交,工作区干净;APK 19,490B 已构建(含幂等按键 tag + hook 错误计数)。
 - 部署命令:`bash scripts/deploy-verify.sh`(等设备→install -r→ksud soft-reboot→等注入→查 6 铁证→截图)。
 - 推送:见 scripts/push-to-github.sh(本机 github.com 直连不通,需代理或用户网络)。

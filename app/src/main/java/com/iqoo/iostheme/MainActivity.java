@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
         });
         page.addView(body);
         label(body, "状态栏图标", 26, 0xffffffff);
-        label(body, "iQOO iOS Theme   /   v42     ·     深浅色预览", 14, 0xffa6a7af);
+        label(body, "iQOO iOS Theme   /   v" + BuildConfig.VERSION_CODE + "     ·     深浅色预览", 14, 0xffa6a7af);
         addRestartControl(body);
         Button editLayout = new Button(this);
         editLayout.setText("自定义控制中心布局");
@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
         addConnectionPreview(body);
         label(body,"点加号编辑，长按电源键打开系统菜单。点四小圆展开连接卡，点空白收起。点按或上下滑动右侧图标切换常用、音乐和连接页。",14,0xffc0c1c9);
         label(body,"启用模块",18,0xffffffff);
-        label(body,"在 LSPosed 中启用模块并勾选「系统界面」，然后点上方按钮重新加载。若需要框架软重启，请使用 SukiSU Nova。",14,0xffc0c1c9);
+        label(body,"覆盖安装后，先在 LSPosed 中关闭并重新启用本模块，确认已勾选「系统界面」，再回到这里点「重启系统界面」。",14,0xffc0c1c9);
         setContentView(page);
     }
 

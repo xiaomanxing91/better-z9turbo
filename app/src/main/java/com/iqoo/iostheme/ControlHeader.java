@@ -210,7 +210,7 @@ final class ControlHeader {
 
     void follow(float pull, float offset, float alpha, float flightAlpha, boolean exiting) {
         if (first.getHeight() <= 0 || !(root.getParent() instanceof View host)
-                || !HOST.equals(host.getClass().getName())) { flight.stop(); return; }
+                || !HOST.equals(host.getClass().getName())) { restore(); return; }
         // Use absolute endpoints. OriginOS can write Y=0 to the parent and alpha=0 to
         // both rows on consecutive drag frames; do not add offsets to those values.
         float d = root.getResources().getDisplayMetrics().density;

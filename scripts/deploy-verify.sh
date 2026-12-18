@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用法：bash scripts/deploy-verify.sh。临时 root 仅使用 SukiSU Nova 软重启。
+# 覆盖安装后等待用户在 LSPosed 重新启用模块，再从主题应用重启系统界面。
 
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -9,7 +9,6 @@ ADB=${ADB:-adb}
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 APK="app/build/outputs/apk/debug/app-debug.apk"
 LSPD_LOG_DIR="/data/adb/lspd/log"
-TAG="IQOO-iOS [Phase1-v19]"
 
 say()  { printf '[deploy] %s\n' "$*"; }
 warn() { printf '[warn] %s\n' "$*" >&2; }
@@ -30,20 +29,23 @@ say "设备: serial=$SERIAL model=$MODEL product=$PRODUCT"
 [[ $MODEL == V2352GA || $PRODUCT == PD2352M ]] || die "型号不符，停止部署"
 
 [[ $(root_shell 'id -u') == 0 ]] || die "su root 检查失败"
-root_shell 'test -x /data/adb/ksu/bin/ksud' || die "未找到 SukiSU Nova ksud，停止部署"
 
 say "安装 APK"
 INSTALL=$(device install -r "$APK") && grep -qx Success <<<"$INSTALL" || die "安装失败 $INSTALL"
 
-# 记录软重启之前的模块日志。支持日志换文件，也支持原文件追加。
+VERSION=$(device shell dumpsys package com.iqoo.iostheme | awk '/^[[:space:]]*versionCode=/{sub(/^versionCode=/,"",$1);print $1}')
+[[ $VERSION =~ ^[0-9]+$ ]] || die "无法读取已安装模块版本"
+LOG_VERSION="v$VERSION"
+TAG="IQOO-iOS [Phase1-${LOG_VERSION}]"
+
+# 记录重新加载之前的模块日志。支持日志换文件，也支持原文件追加。
 latest_log() { root_shell "ls -t $LSPD_LOG_DIR/modules_*.log 2>/dev/null | head -1"; }
 valid_log() { [[ $1 =~ ^/data/adb/lspd/log/modules_[a-zA-Z0-9_.:+-]+\.log$ ]]; }
 OLD_LOG=$(latest_log) && valid_log "$OLD_LOG" || die "无法取得 LSPosed 日志基线"
 LINES=$(root_shell "wc -l < $OLD_LOG") && [[ $LINES =~ ^[0-9]+$ ]] || die "日志基线不可读"
 
-say "执行 SukiSU Nova ksud soft-reboot"
-root_shell '/data/adb/ksu/bin/ksud soft-reboot' || warn "软重启命令未正常返回，等待新日志确认"
-say "等待 SystemUI 恢复，请解锁手机以触发顶部状态栏绘制"
+say "请先在 LSPosed 关闭再启用 iQOO iOS Theme，确认作用域为系统界面。"
+say "再打开主题应用点「重启系统界面」并确认。等待新的 ${LOG_VERSION} 日志。"
 LOG_FULL=''
 seen() { [[ $LOG_FULL == *"$TAG $1"* ]]; }
 for ((attempt=0; attempt<60; attempt++)); do
@@ -55,10 +57,10 @@ for ((attempt=0; attempt<60; attempt++)); do
   LOG_FULL=$(root_shell "tail -n +$START $NEW_LOG | grep -F \"$TAG\"" 2>/dev/null) || continue
   seen 'all hooks registered' && seen 'home battery drawn' && break
 done
-[[ -n $LOG_FULL ]] || die "未发现新的 v19 日志，请检查设备连接、root 和 LSPosed 作用域"
+[[ -n $LOG_FULL ]] || die "未发现新的 ${LOG_VERSION} 日志，请检查设备连接、root 和 LSPosed 作用域"
 printf '%s\n' "$LOG_FULL" | tail -n 35
 
-say "检查 v19 钩子证据"
+say "检查 ${LOG_VERSION} 钩子证据"
 FAIL=0
 for marker in "all hooks registered" "home battery drawn"; do
   if seen "$marker"; then
@@ -75,5 +77,5 @@ for marker in "shade connectivity arranged" "shade grid compacted" {home,lock}" 
     say "本次未触发: $marker (需相应网络状态和绘制事件)"
   fi
 done
-[ "$FAIL" = "0" ] || die "v19 注入或顶部状态栏初始化证据不完整"
+[ "$FAIL" = "0" ] || die "${LOG_VERSION} 注入或顶部状态栏初始化证据不完整"
 say "顶部初始化已验证。锁屏、下拉状态栏及网络切换效果需要分别核对。"

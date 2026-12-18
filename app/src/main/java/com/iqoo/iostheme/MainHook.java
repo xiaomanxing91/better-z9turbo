@@ -124,7 +124,8 @@ public final class MainHook implements IXposedHookLoadPackage {
                             after(touch -> {
                                 if (ControlPages.keepNativeCardTouch((View) touch.thisObject)) touch.setResult(false);
                             }));
-                    ShadeMotion.install(loader);
+                    try { ShadeMotion.install(loader); }
+                    catch (Throwable t) { failed("optional shade motion", t); }
                     hook(loader, ControlPages.WINDOW, "updateExpandedHeight", float.class,
                             after(window -> ControlPages.pulled(window.thisObject, (float) window.args[0])));
                     for (String endpoint : new String[]{"instantExpand", "instantCollapsed",
@@ -654,5 +655,5 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     private void failed(String what, Throwable t) { once(what + " failed: " + t.getClass().getSimpleName()); }
     private synchronized void once(String message) { if (logged.add(message)) log(message); }
-    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v42] " + message); }
+    private static void log(String message) { XposedBridge.log("IQOO-iOS [Phase1-v" + BuildConfig.VERSION_CODE + "] " + message); }
 }

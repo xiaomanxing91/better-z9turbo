@@ -14,6 +14,27 @@ final class PageMotion {
 
     static float headerPull(float stretch) { return stretch * .19f; }
 
+    // A native touch stream stays canceled even after its visual pull is interrupted.
+    static final class PullGesture {
+        private boolean active, owned;
+
+        boolean active() { return active; }
+        void takeOver() { active = owned = true; }
+        void interrupt() { active = false; }
+
+        boolean finish() {
+            boolean wasActive = active;
+            active = owned = false;
+            return wasActive;
+        }
+
+        boolean drain(boolean terminal) {
+            if (!owned || active) return false;
+            if (terminal) finish();
+            return true;
+        }
+    }
+
     // Advance only on drawable frames. OriginOS can report an entire expansion
     // between two traversals, and several height callbacks in one traversal.
     static final class HeaderTrack {

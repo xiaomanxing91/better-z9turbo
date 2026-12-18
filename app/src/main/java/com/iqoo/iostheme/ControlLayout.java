@@ -42,6 +42,9 @@ final class ControlLayout {
         int x() { return cell % 4; }
         int y() { return cell / 4; }
         boolean connection() { return id.equals("connect_group"); }
+        boolean available(boolean hasSource, boolean connectionReady) {
+            return connection() ? connectionReady : hasSource || id.equals("vpn");
+        }
         boolean slider() { return id.equals("brightness") || id.equals("volume"); }
         int h() { return square || connection() || slider() || id.equals("music") ? 2 : 1; }
         boolean valid() {

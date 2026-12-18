@@ -60,6 +60,13 @@ final class CustomControls extends FrameLayout {
         }
     }
     boolean hasUnavailable() { return unavailable > 0; }
+    boolean lostSource() {
+        for (int i = 0; i < getChildCount(); i++) {
+            if (getChildAt(i) instanceof Tile tile && tile.source != null && !tile.source.isAttachedToWindow())
+                return true;
+        }
+        return false;
+    }
     int rows() { return rows; }
     CustomControls(android.content.Context context, ControlLayout layout) {
         super(context); this.layout=layout;
@@ -76,6 +83,7 @@ final class CustomControls extends FrameLayout {
         if(card!=null&&card.arranged){sources.put("wifi",card.wifiTile);sources.put("offline",card.plane.getChildAt(0));sources.put("cellular",card.data.getChildAt(0));
             for(int i=0;i<3;i++)if(card.extras[i]!=null)sources.put(new String[]{"vivo_share","bluetooth","hotspot"}[i],card.extras[i].getChildAt(0));}
         int gap=Math.max(1,unit/14); int bound=0;
+        boolean connectionReady = card != null && card.ready();
         for(var s:layout.items){
             View source=sources.get(s.id());View v;
             if (source==null && card!=null && !s.slider() && !s.connection()
@@ -83,8 +91,10 @@ final class CustomControls extends FrameLayout {
             if(s.id().equals("music")&&media!=null){
                 bound++; v = new NativeMedia(media);
             }else{
-                if(source==null && !s.connection() && !s.id().equals("vpn")) unavailable++; else bound++;
-                v=new Tile(s,source,card);
+                if (source != null && !source.isAttachedToWindow()) source = null;
+                boolean available = s.available(source != null, connectionReady);
+                if (available) bound++; else unavailable++;
+                v=new Tile(s,source,card,available);
             }
             var p = new FrameLayout.LayoutParams(s.w()*unit-2*gap, s.h()*unit-2*gap);
             p.leftMargin=s.x()*unit+gap; p.topMargin=s.y()*unit+gap; addView(v,p);
@@ -118,11 +128,15 @@ final class CustomControls extends FrameLayout {
         private int state = -1;
         private String detail = "";
         final View source;final ControlLayout.Slot slot;final Paint p=new Paint(3);final Path path=new Path();
-        Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card){super(CustomControls.this.getContext());source=v;slot=s;
+        Tile(ControlLayout.Slot s,View v,ControlCenter.ConnectionCard card,boolean available){super(CustomControls.this.getContext());source=v;slot=s;
             if (android.os.Build.VERSION.SDK_INT >= 29) setForceDarkAllowed(false);
             if (!s.slider()) attachMaterial(card);
             sampleState();
-            setContentDescription(name());setFocusable(true);if (s.connection()) {
+            setContentDescription(name());
+            setEnabled(available);
+            setFocusable(available);
+            if (!available) return;
+            if (s.connection()) {
                 setOnClickListener(w->{if(openConnections!=null)openConnections.run();});
                 setOnLongClickListener(w->{performClick();return true;});
                 return;
@@ -131,8 +145,6 @@ final class CustomControls extends FrameLayout {
                 setOnClickListener(w->{try{getContext().startActivity(new android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}});
                 return;
             }
-            setEnabled(source!=null);
-            if(source==null)return;
             setOnClickListener(w -> {
                 source.performClick();
                 CustomControls.this.removeCallbacks(updateStates);
@@ -142,15 +154,21 @@ final class CustomControls extends FrameLayout {
         }
 
         private PanelSurface surface;
+        private ConnectionSurface connectionSurface;
         private ControlCenter.ConnectionCard connections;
         private void attachMaterial(ControlCenter.ConnectionCard card) {
             connections = card;
+            if (connectionStyle) {
+                connectionSurface = ConnectionSurface.attach(this, card);
+                if (connectionSurface != null) return;
+            }
             surface = new PanelSurface();
             surface.bind(card, this, connectionStyle && !slot.square());
             if (connectionStyle || slot.connection() || source == null) surface.attachEffect(this);
         }
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            if (connectionSurface != null) connectionSurface.onAttached();
             if (surface != null) {
                 surface.readMaterial();
                 requestLayout();
@@ -158,16 +176,19 @@ final class CustomControls extends FrameLayout {
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
             super.onLayout(changed,l,t,r,b);
+            if (connectionSurface != null) connectionSurface.resize(cardRadius(getHeight()));
             if (surface != null) surface.resize(cardRadius(getHeight()));
         }
         private float cardRadius(float height) { return height * (slot.square() || slot.connection() ? .24f : .5f); }
         @Override protected void onConfigurationChanged(android.content.res.Configuration config) {
             super.onConfigurationChanged(config);
+            if (connectionSurface != null) connectionSurface.updateMaterial();
             if (surface != null) surface.readMaterial();
             requestLayout();
             invalidate();
         }
         private void drawCardBase(Canvas c,float w,float h,float radius) {
+            if (connectionSurface != null) return;
             if (surface == null) {
                 surface = new PanelSurface();
                 surface.bind(null, this);

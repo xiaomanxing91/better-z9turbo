@@ -23,6 +23,59 @@ public final class PageMotionCheck {
         return samples;
     }
 
+    private static int checkPageReversalAndCancel() {
+        int samples = 0;
+        for (int scale=1; scale<=4; scale++) {
+            int size = 34 * scale, step = 48 * scale, hysteresis = 3 * scale;
+            int current = 0;
+            current = PageMotion.target((17f + 48f * .58f) * scale,
+                    size, step, current, hysteresis);
+            check(current == 1, "forward crossing did not switch page");
+            current = PageMotion.target((17f + 48f * .55f) * scale,
+                    size, step, current, hysteresis);
+            check(current == 1, "small reversal crossed hysteresis early");
+            current = PageMotion.target((17f + 48f * .43f) * scale,
+                    size, step, current, hysteresis);
+            check(current == 0, "boundary retreat did not restore prior page");
+
+            int cancelledHover = PageMotion.target((17f + 48f * 2) * scale,
+                    size, step, -1, hysteresis);
+            check(cancelledHover == 2, "cancel setup missed last page");
+            int freshGesture = PageMotion.target((17f + 48f * 1.45f) * scale,
+                    size, step, -1, hysteresis);
+            int staleGesture = PageMotion.target((17f + 48f * 1.45f) * scale,
+                    size, step, cancelledHover, hysteresis);
+            check(freshGesture == 1 && staleGesture == 2,
+                    "new gesture inherited canceled page hysteresis");
+            samples += 6;
+        }
+        return samples;
+    }
+
+    private static void checkInterruptedPull() {
+        var pull = new PageMotion.PullGesture();
+        pull.interrupt();
+        check(!pull.drain(false), "reset swallowed a stream the native panel still owns");
+
+        pull.takeOver();
+        check(pull.active() && !pull.drain(false), "live pull did not get its next move");
+        pull.interrupt(); // Close or change page after already canceling native dispatch.
+        pull.interrupt(); // A second reset during close/reopen must preserve ownership.
+        check(!pull.active() && pull.drain(false) && pull.drain(false),
+                "interrupted pull leaked a move to the canceled native stream");
+        check(pull.drain(true) && !pull.drain(false),
+                "interrupted pull leaked its terminal event or kept draining afterward");
+
+        pull.takeOver();
+        pull.interrupt();
+        check(!pull.finish() && !pull.drain(false),
+                "fresh down did not clear an interrupted stream missing its terminal event");
+        pull.takeOver();
+        check(pull.finish() && !pull.active() && !pull.drain(false),
+                "normal release or cancel left a live pull");
+        System.out.println("PASS: interrupted pull drains until a terminal event or a fresh down");
+    }
+
     private static void checkHeaderTrack() {
         for (int hz : new int[]{30,60,90,120,144}) {
             var track = new PageMotion.HeaderTrack();
@@ -63,6 +116,7 @@ public final class PageMotionCheck {
 
     public static void main(String[] args) {
         checkHeaderTrack();
+        checkInterruptedPull();
         near(PageMotion.batteryTravel(0),0,"battery origin");
         near(PageMotion.batteryTravel(1),1,"battery destination");
         near(PageMotion.actionScale(1),1,"action did not settle");
@@ -138,6 +192,7 @@ public final class PageMotionCheck {
             check(PageMotion.target(113 * factor, 34 * factor, 48 * factor, 0, 3 * factor) == 2, "fast drag skipped last page");
         }
         System.out.println("PASS: " + frames + " motion samples, " + checkPageSweeps()
-                + " scrub retargets; rail sweeps at four densities, jitter and direct first-to-last jump");
+                + " scrub retargets, " + checkPageReversalAndCancel()
+                + " reversal/cancel samples; rail sweeps at four densities, jitter and direct first-to-last jump");
     }
 }

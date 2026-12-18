@@ -9,6 +9,7 @@ device-logs/
 # IDE
 .idea/
 *.iml
+/local.properties
 
 # OS
 .DS_Store
