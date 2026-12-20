@@ -232,10 +232,13 @@ final class CustomControls extends FrameLayout {
                         if (secondary instanceof CharSequence text) label = text.toString();
                     }
                 }
-                if (next == 2 && slot.id().equals("wifi")) {
+                if (slot.id().equals("wifi")) {
                     String ssid = wifiName();
-                    if (!ssid.isEmpty()) label = ssid;
-                } else if (next == 2 && slot.id().equals("bluetooth")) {
+                    if (!ssid.isEmpty() && next != 0) {
+                        next = 2;
+                        label = ssid;
+                    }
+                } else if (slot.id().equals("bluetooth") && next != 0) {
                     String device = bluetoothName();
                     if (!device.isEmpty()) label = device;
                 }

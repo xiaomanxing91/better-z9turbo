@@ -423,10 +423,26 @@ public final class MainHook implements IXposedHookLoadPackage {
                 && res.getType() == Icon.TYPE_RESOURCE && SYSTEM.equals(res.getResPackage())) {
             try {
                 StatusGlyph glyph = StatusGlyph.forResource(icon.getResources().getResourceEntryName(res.getResId()));
-                if (glyph != null) return glyph;
+                if (glyph != null) return glyph == StatusGlyph.BLUETOOTH && !bluetoothConnected() ? null : glyph;
             } catch (android.content.res.Resources.NotFoundException ignored) {}
         }
-        return StatusGlyph.forSlot((String) XposedHelpers.callMethod(icon, "getSlot"));
+        StatusGlyph glyph = StatusGlyph.forSlot((String) XposedHelpers.callMethod(icon, "getSlot"));
+        return glyph == StatusGlyph.BLUETOOTH && !bluetoothConnected() ? null : glyph;
+    }
+
+    private static boolean bluetoothConnected() {
+        try {
+            android.bluetooth.BluetoothAdapter adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null || !adapter.isEnabled()) return false;
+            int[] profiles = {android.bluetooth.BluetoothProfile.A2DP,
+                    android.bluetooth.BluetoothProfile.HEADSET,
+                    android.bluetooth.BluetoothProfile.HEARING_AID,
+                    android.bluetooth.BluetoothProfile.LE_AUDIO};
+            for (int profile : profiles)
+                if (adapter.getProfileConnectionState(profile) == android.bluetooth.BluetoothProfile.STATE_CONNECTED)
+                    return true;
+        } catch (RuntimeException ignored) { }
+        return false;
     }
 
     private boolean staleLocation(View icon) {
