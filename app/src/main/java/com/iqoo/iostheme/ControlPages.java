@@ -877,6 +877,11 @@ final class ControlPages {
             // Navigation is not part of the outgoing page. Once open, its alpha
             // does not depend on any of the cards touched by the current page change.
             float railAlpha = PageMotion.railAlpha(pull, exiting, alpha);
+            if (exiting) {
+                View outgoing = page == MUSIC ? musicCard : page == CONNECTIONS ? connectionPage
+                        : custom != null && custom.isShown() ? custom : scroller;
+                if (outgoing != null) outgoing.setTransitionAlpha(railAlpha);
+            }
             // Fade the outer controls with the native cards during a shade fling.
             float cardAlpha = page == FAVORITES && !detailSuspended && (exiting || pull < .99f)
                     && fadeSource(mediaContent) && mediaContent.isShown() ? PageMotion.clamp(mediaContent.getAlpha()) : 1f;
