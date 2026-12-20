@@ -5,7 +5,11 @@
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path android:fillColor="#FFFFFF" android:pathData="M0,0h48v48h-48z" />
-    <path android:fillColor="#000000" android:pathData="M8,10h7v28h-7z" />
-    <path android:fillColor="#000000" android:pathData="M19,10h8v28h-8z" />
-    <path android:fillColor="#000000" android:pathData="M30,10h10v8h-10zM30,20h7v18h-7z" />
+    <!-- Block letter i -->
+    <path android:fillColor="#000000" android:pathData="M6,18h6v22h-6zM5,9h8v6h-8z" />
+    <!-- Letter O -->
+    <path android:fillColor="#000000" android:pathData="M18,9h12v6h-12zM15,12h6v25h-6zM27,12h6v25h-6zM18,34h12v6h-12z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M21,15h6v19h-6z" />
+    <!-- Letter S -->
+    <path android:fillColor="#000000" android:pathData="M36,9h10v6h-10zM33,12h6v12h-6zM36,21h10v6h-10zM43,24h6v13h-6zM36,34h10v6h-10z" />
 </vector>
