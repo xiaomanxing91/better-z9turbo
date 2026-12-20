@@ -9,8 +9,8 @@ android {
         applicationId = "com.iqoo.iostheme"
         minSdk = 26
         targetSdk = 36
-        versionCode = 56
-        versionName = "0.45.2"
+        versionCode = 57
+        versionName = "0.45.3"
         manifestPlaceholders = [themeVersion: versionCode]
     }
     buildFeatures { buildConfig = true }
