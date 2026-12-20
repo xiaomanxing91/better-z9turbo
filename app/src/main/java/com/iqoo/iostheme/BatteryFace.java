@@ -6,6 +6,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.os.Build;
 
 /** Shared by the status bars and the in-app sample strip. */
@@ -47,7 +49,7 @@ final class BatteryFace {
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
               boolean saver, int tint) {
-        draw(c, width, height, level, charging, fastCharging, saver, tint, 0f);
+        draw(c, width, height, level, charging, fastCharging, saver, tint, .62f);
     }
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
@@ -92,8 +94,9 @@ final class BatteryFace {
 
             // Measure at a large size to avoid rounding a one-pixel gap away.
             String text = Integer.toString(level);
-            paint.setColor(foreground);
-            paint.setAlpha(Math.round(Color.alpha(foreground) * digitsAlpha));
+            paint.setColor(Color.TRANSPARENT);
+            paint.setAlpha(255);
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
             paint.setTypeface(digits);
             paint.setTextSize(100f);
             paint.getTextBounds(text, 0, text.length(), ink);
@@ -108,6 +111,7 @@ final class BatteryFace {
             c.scale(scale * unit / horizontal, scale);
             c.drawText(text, -ink.left, -ink.exactCenterY(), paint);
             c.restoreToCount(label);
+            paint.setXfermode(null);
             if (fastCharging) {
                 float middle = (24.55f - 5.05f) * .5f;
                 drawBolt(c, middle + (left + textWidth + gap - middle) * digitsAlpha, tint);

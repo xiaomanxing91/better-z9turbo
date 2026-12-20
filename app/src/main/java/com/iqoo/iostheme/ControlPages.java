@@ -159,6 +159,7 @@ final class ControlPages {
             p.exiting = false;
             p.alignHeader();
             if (p.header != null) p.header.refreshLabels();
+            p.restoreOutgoingPage();
         }
         p.refreshChrome();
         if (open && p.closingHeader != null) {
@@ -567,6 +568,13 @@ final class ControlPages {
             if (target.getScaleY() != sy) target.setScaleY(sy);
             if (target.getTransitionAlpha() != alpha) target.setTransitionAlpha(alpha);
         }
+
+    }
+
+    private void restoreOutgoingPage() {
+        View outgoing = page == MUSIC ? musicCard : page == CONNECTIONS ? connectionPage
+                : custom != null && custom.isShown() ? custom : scroller;
+        if (outgoing != null) outgoing.setTransitionAlpha(1f);
     }
 
     private void popIncomingPage() {
