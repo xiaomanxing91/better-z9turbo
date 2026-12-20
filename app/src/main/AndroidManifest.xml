@@ -6,7 +6,7 @@
     </queries>
     <application
         android:label="iQOO iOS Theme"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@drawable/ic_launcher_png"
         android:allowBackup="false"
         android:theme="@style/Theme.Transparent">
 
