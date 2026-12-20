@@ -47,7 +47,7 @@ final class BatteryFace {
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,
               boolean saver, int tint) {
-        draw(c, width, height, level, charging, fastCharging, saver, tint, true);
+        draw(c, width, height, level, charging, fastCharging, saver, tint, .58f);
     }
 
     void draw(Canvas c, float width, float height, int level, boolean charging, boolean fastCharging,

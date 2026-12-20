@@ -524,13 +524,13 @@ public final class MainHook implements IXposedHookLoadPackage {
     }
 
     private static void styleClock(TextView clock, boolean compact) {
-        if (compact) { ClockFace.compact(clock); return; }
         Typeface font = Build.VERSION.SDK_INT >= 28
                 ? Typeface.create(Typeface.SANS_SERIF, 650, false) : Typeface.DEFAULT_BOLD;
         clock.setTypeface(font);
         clock.setFontFeatureSettings("'tnum' 1, 'kern' 0");
         clock.setLetterSpacing(0f);
         ClockFace.install(clock);
+        if (compact) ClockFace.compact(clock);
     }
 
     private void mark(View view, int key, Integer level) {

@@ -46,6 +46,13 @@ final class ConnectionSurface {
             frame.setClipChildren(false);
             frame.setClipToPadding(false);
             frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            frame.setClipToOutline(true);
+            frame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v, android.graphics.Outline outline) {
+                    float radius = square ? v.getHeight() * .24f : v.getHeight() * .5f;
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+                }
+            });
             frame.addView(base, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             tile.addView(frame, 0, new FrameLayout.LayoutParams(-1, -1));
             return surface;
