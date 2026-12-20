@@ -232,6 +232,13 @@ final class CustomControls extends FrameLayout {
                         if (secondary instanceof CharSequence text) label = text.toString();
                     }
                 }
+                if (next == 2 && slot.id().equals("wifi")) {
+                    String ssid = wifiName();
+                    if (!ssid.isEmpty()) label = ssid;
+                } else if (next == 2 && slot.id().equals("bluetooth")) {
+                    String device = bluetoothName();
+                    if (!device.isEmpty()) label = device;
+                }
             } catch (RuntimeException | LinkageError ignored) { if (state >= 0) return; }
             if (state == next && label.equals(detail)) return;
             state = next;
@@ -240,6 +247,38 @@ final class CustomControls extends FrameLayout {
                 originalIcon = NativeTileIcons.load(source == null ? getContext() : source.getContext(), slot.id(), state == 2);
             }
             invalidate();
+        }
+        private String wifiName() {
+            try {
+                var manager = getContext().getApplicationContext()
+                        .getSystemService(android.net.wifi.WifiManager.class);
+                if (manager == null || manager.getConnectionInfo() == null) return "";
+                String ssid = manager.getConnectionInfo().getSSID();
+                if (ssid == null || ssid.isEmpty() || "<unknown ssid>".equalsIgnoreCase(ssid)) return "";
+                if (ssid.length() > 1 && ssid.charAt(0) == '"' && ssid.charAt(ssid.length() - 1) == '"')
+                    ssid = ssid.substring(1, ssid.length() - 1);
+                return ssid;
+            } catch (RuntimeException ignored) { return ""; }
+        }
+        private String bluetoothName() {
+            try {
+                var adapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || !adapter.isEnabled()) return "";
+                for (var device : adapter.getBondedDevices()) {
+                    String name = device.getName();
+                    if (name == null || name.isBlank()) continue;
+                    int battery = -1;
+                    try {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            Object value = device.getClass().getMethod("getBatteryLevel").invoke(device);
+                            if (value instanceof Integer level) battery = level;
+                        }
+                    } catch (RuntimeException ignored) { }
+                    catch (ReflectiveOperationException ignored) { }
+                    return battery >= 0 ? name + " " + battery + "%" : name;
+                }
+            } catch (RuntimeException ignored) { }
+            return "";
         }
         @Override protected void dispatchDraw(Canvas c){
             super.dispatchDraw(c);

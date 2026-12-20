@@ -373,6 +373,8 @@ public final class MainHook implements IXposedHookLoadPackage {
                 boolean drawn = false;
                 try {
                     int level = XposedHelpers.getIntField(icon, "mBatteryLevel");
+                    if (level > 100) level = Math.round(level / 100f);
+                    level = Math.max(0, Math.min(100, level));
                     if (level < 0 || level > 100 || XposedHelpers.getBooleanField(icon, "mIsBatteryStateUnknown")) return;
                     boolean charging = XposedHelpers.getBooleanField(icon, "mInCharge")
                             && XposedHelpers.getBooleanField(icon, "mCharging");
